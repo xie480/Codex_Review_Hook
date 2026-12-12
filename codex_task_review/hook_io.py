@@ -15,7 +15,7 @@ class InvalidHookInput(ValueError):
 
 @dataclass(frozen=True)
 class HookInput:
-    """保存 UserPromptSubmit 或 Stop Hook 的标准化输入。"""
+    """保存 UserPromptSubmit、Interrupt 或 Stop Hook 的标准化输入。"""
 
     hook_event_name: str
     identity: TaskIdentity
@@ -49,6 +49,7 @@ class HookInput:
         if event_name not in {
             "UserPromptSubmit",
             "Stop",
+            "Interrupt",
         }:
             raise InvalidHookInput("不支持的 hook_event_name")
 

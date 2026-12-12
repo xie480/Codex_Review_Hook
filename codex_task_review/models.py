@@ -56,6 +56,8 @@ class DiffResult:
     additions: int
     deletions: int
 
+    excluded_docs: tuple[str, ...] = ()
+
     @property
     def changed_lines(
         self,

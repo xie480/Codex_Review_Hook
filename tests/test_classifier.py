@@ -55,6 +55,31 @@ def make_diff(
 class ClassifierTests(unittest.TestCase):
     """验证 Review/skip 决策基于 Prompt 和本轮 Diff 证据。"""
 
+    def test_scope_and_risk(self):
+        """验证长文档、混合补丁、控制文件和小型逻辑变化。"""
+        from codex_task_review.classifier import classify_task, review_scope
+
+        config = ReviewConfig.defaults()
+        docs = make_diff([("README.md", "M", 900, 0)], ["+auth migration"])
+        self.assertFalse(classify_task("重构权限文档", docs, config).should_review)
+        self.assertTrue(classify_task("[review:force]", docs, config).should_review)
+        mixed = make_diff(
+            [("README.md", "M", 900, 0), ("x.py", "M", 1, 1)],
+            ["diff --git a/README.md b/README.md", "+auth migration",
+             "diff --git a/x.py b/x.py", "-x = 1", "+x = 2"],
+        )
+        scoped = review_scope("修复错误", mixed, config)
+        self.assertEqual(scoped.changed_lines, 2)
+        self.assertNotIn("migration", scoped.patch)
+        self.assertFalse(classify_task("修复错误", scoped, config).should_review)
+        self.assertIs(review_scope("[review:force]", mixed, config), mixed)
+        for path, line in [("AGENTS.md", "+instructions"), ("x.py", "+if x:"),
+                           ("x.vue", "+<script>"), ("x.tsx", "+return value")]:
+            diff = make_diff([(path, "M", 1, 0)], [line])
+            self.assertTrue(classify_task("修复错误", diff, config).should_review, path)
+        comments = make_diff([("x.py", "M", 500, 0)], ["+# 示例"])
+        self.assertFalse(classify_task("补注释", comments, config).should_review)
+
     def test_no_changes_never_starts_review(
         self,
     ):

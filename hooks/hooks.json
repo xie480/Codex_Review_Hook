@@ -20,8 +20,21 @@
             "type": "command",
             "command": "python3 \"${PLUGIN_ROOT}/hooks/task_review.py\"",
             "commandWindows": "py -3 \"${PLUGIN_ROOT}\\hooks\\task_review.py\"",
-            "timeout": 600,
+            "timeout": 660,
             "statusMessage": "Codex Task Review：正在检查本轮变更并进行只读审查"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/task_review.py\"",
+            "commandWindows": "py -3 \"${PLUGIN_ROOT}\\hooks\\task_review.py\"",
+            "timeout": 3,
+            "statusMessage": "正在清理中断任务的快照状态"
           }
         ]
       }

@@ -152,6 +152,14 @@ def main() -> int:
         return 0
 
     try:
+        if hook_input.hook_event_name == "Interrupt":
+            # 中断事件只有三秒预算，只删除对应轮次状态，不加载 Git 和 Reviewer。
+            from codex_task_review.state import TaskStateStore
+
+            TaskStateStore(Path(data_root_value)).remove(hook_input.identity)
+            _serialize_output({})
+            return 0
+
         from codex_task_review.orchestrator import TaskOrchestrator
 
         orchestrator = TaskOrchestrator(

@@ -192,6 +192,9 @@ def format_report(
         f"- 总变化行：{diff.changed_lines}",
         f"- 高风险证据：\n{risk_evidence}",
         "",
+        "### 排除的普通文档（不计入上述统计）",
+        _fenced_block("\n".join(diff.excluded_docs)) if diff.excluded_docs else "无。",
+        "",
         "### 修改文件",
         "",
         (

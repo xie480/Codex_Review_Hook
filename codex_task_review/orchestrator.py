@@ -6,7 +6,7 @@ from datetime import datetime
 from datetime import timezone
 from pathlib import Path
 
-from .classifier import classify_task
+from .classifier import classify_task, review_scope
 from .config import InvalidReviewConfigError
 from .config import ReviewConfig
 from .git_snapshot import GitRepository
@@ -151,6 +151,9 @@ class TaskOrchestrator:
 
             snapshotter = GitSnapshotter(repository)
             final_snapshot = snapshotter.capture()
+            if final_snapshot.tree_id == task_state.base_tree:
+                self.state_store.remove(hook_input.identity)
+                return HookOutput("skipped", "no_changes", "本轮没有代码变化，无需启动 Review")
             diff_result = snapshotter.diff(
                 task_state.base_tree,
                 final_snapshot.tree_id,
@@ -192,6 +195,7 @@ class TaskOrchestrator:
                 f"Reviewer 配置无效，未启动审查，主任务继续：{error}",
             )
 
+        diff_result = review_scope(task_state.prompt, diff_result, config)
         classification = classify_task(
             task_state.prompt,
             diff_result,

@@ -21,6 +21,20 @@ FAKE_REVIEWER_OUTPUT = "No findings"
 class HookIntegrationTests(unittest.TestCase):
     """验证 Codex Hook 从任务开始到 Markdown 报告的端到端行为。"""
 
+    def test_interrupt_removes_only_current_state(self):
+        """验证 Interrupt 仅清理指定轮次，重复通知不会触发审查。"""
+        with temporary_workspace() as workspace, temporary_git_repository() as repo:
+            data = workspace / "data"
+            fake = self._install_fake_codex(workspace)
+            for turn in ("a", "b"):
+                self._invoke_hook("UserPromptSubmit", repo, data, fake, "s", turn, "test")
+            for _ in range(2):
+                result = self._invoke_hook("Interrupt", repo, data, fake, "s", "a", "")
+                self.assertEqual(result, {})
+            self.assertEqual(len(list((data / "tasks").glob("*.json"))), 1)
+            result = self._invoke_hook("Stop", repo, data, fake, "s", "b", "")
+            self.assertIn("no_changes", result["systemMessage"])
+
     def test_each_turn_report_contains_only_changes_since_its_snapshot(
         self,
     ) -> None:

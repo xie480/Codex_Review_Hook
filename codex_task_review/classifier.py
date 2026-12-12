@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 
 from .config import ReviewConfig
 from .models import ClassificationResult
-from .models import DiffResult
+from .models import DiffFile, DiffResult
 
 
 BUGFIX_KEYWORDS = [
@@ -73,6 +73,7 @@ UI_FILE_EXTENSIONS = {
 }
 
 UI_LOGIC_PATTERNS = {
+    "script": re.compile(r"<script\b|\b(?:const|let|var|return)\b|v-(?:if|for|model)\b|\{[^}]+\}", re.I),
     "api_request": re.compile(
         r"(?:\bfetch\s*\(|\baxios(?:\.|\s*\()|\busequery\s*\(|"
         r"\busemutation\s*\(|\bgraphql\b|/api/)",
@@ -114,6 +115,58 @@ UI_LOGIC_PATTERNS = {
 }
 
 
+DOC_SUFFIXES = {".md", ".markdown", ".rst", ".adoc"}
+CONTROL_FILES = {"agents.md", "agents.override.md", "skill.md", "claude.md"}
+CONTROL_DIRS = {".codex", ".agents", ".github", ".claude", ".gitlab"}
+CODE_LOGIC = re.compile(
+    r"\b(?:async|await|yield|throw|raise|except|catch|transaction|commit|rollback|"
+    r"eval|exec|unlink|delete|subprocess|chmod|grant|revoke)\b|"
+    r"\b(?:if|for|while|switch|def|class|function)\b|=>",
+    re.IGNORECASE,
+)
+
+
+def _is_document(item: DiffFile, config: ReviewConfig) -> bool:
+    """根据新旧路径和项目风险配置判断文件能否作为普通文档排除。"""
+    for name in (item.path, item.old_path):
+        if not name:
+            continue
+        path = PurePosixPath(name.replace("\\", "/").casefold())
+        if path.name in CONTROL_FILES or CONTROL_DIRS.intersection(path.parts):
+            return False
+        if path.suffix not in DOC_SUFFIXES:
+            return False
+        if any(rule and rule.casefold().replace("\\", "/") in str(path)
+               for rule in config.high_risk_paths):
+            return False
+    return True
+
+
+def review_scope(prompt: str, diff: DiffResult, config: ReviewConfig) -> DiffResult:
+    """按同一 Git 排序拆分混合补丁，返回代码范围。强制审查或无法对齐时保留原文。"""
+    if config.force_review_marker and config.force_review_marker in prompt:
+        return diff
+    docs = [item.path for item in diff.files if _is_document(item, config)]
+    if not docs or len(docs) == len(diff.files):
+        return diff
+    # Git 的补丁正文带空格或 +/- 前缀，只有文件头从列首开始。
+    chunks = re.split(r"(?m)(?=^diff --git )", diff.patch)
+    if chunks[0] or len(chunks) != len(diff.files) + 1:
+        return diff
+    excluded = set(docs)
+    pairs = [(item, chunk) for item, chunk in zip(diff.files, chunks[1:])
+             if item.path not in excluded]
+    return DiffResult(
+        base_tree=diff.base_tree,
+        final_tree=diff.final_tree,
+        files=[item for item, _ in pairs],
+        patch="".join(chunk for _, chunk in pairs),
+        additions=sum(item.additions for item, _ in pairs),
+        deletions=sum(item.deletions for item, _ in pairs),
+        excluded_docs=tuple(docs),
+    )
+
+
 def classify_task(
     prompt: str,
     diff: DiffResult,
@@ -151,6 +204,12 @@ def classify_task(
             changed_lines,
         )
 
+    if diff.files and all(_is_document(item, config) for item in diff.files):
+        return _classification(
+            "documentation", False, "仅普通文档变更，跳过代码审查",
+            changed_files, changed_lines,
+        )
+
     risk_evidence = _find_high_risk_evidence(
         prompt,
         diff,
@@ -165,6 +224,18 @@ def classify_task(
             changed_files,
             changed_lines,
             risk_evidence,
+        )
+
+    # 控制指令与可执行文件的删除、重命名也可能改变行为。
+    if any(
+        item.status.startswith(("D", "R", "T"))
+        or PurePosixPath(item.path.casefold()).name in CONTROL_FILES
+        or CONTROL_DIRS.intersection(PurePosixPath(item.path.casefold()).parts)
+        for item in diff.files
+    ):
+        return _classification(
+            "structural_change", True, "控制文件、删除、重命名或类型变更",
+            changed_files, changed_lines,
         )
 
     prompt_lower = prompt.casefold()
@@ -188,7 +259,17 @@ def classify_task(
             changed_lines,
         )
 
+    changed = _changed_patch_lines(diff.patch)
     ui_paths = _all_files_are_ui(diff)
+    if any(CODE_LOGIC.search(line) for line in changed) and (
+        not ui_paths or any(PurePosixPath(item.path).suffix.lower() in
+                            {".jsx", ".tsx", ".vue", ".html", ".svg"} for item in diff.files)
+    ):
+        return _classification(
+            "ui_logic" if ui_paths else "code_logic", True,
+            "变更涉及控制流、函数定义或副作用", changed_files, changed_lines,
+        )
+
 
     if ui_paths:
         logic_evidence = _find_ui_logic_evidence(diff)
@@ -219,6 +300,19 @@ def classify_task(
             changed_files,
             changed_lines,
         )
+
+    # 只认明确的整行普通注释，保留编译指令、类型检查豁免等行为变更。
+    comment_prefix = {".py": "# ", ".js": "// ", ".ts": "// ", ".java": "// "}
+    prefixes = {comment_prefix.get(PurePosixPath(item.path).suffix) for item in diff.files}
+    if len(prefixes) == 1 and None not in prefixes and changed:
+        prefix = prefixes.pop()
+        if all(line.lstrip().startswith(prefix) and not re.search(
+            r"noqa|type:|coding[:=]|@ts-|eslint|pragma|sourceMappingURL|fmt:|ignore",
+            line, re.IGNORECASE,
+        ) for line in changed):
+            return _classification(
+                "comments", False, "仅普通整行注释变化", changed_files, changed_lines,
+            )
 
     is_bugfix = _is_bugfix_prompt(
         prompt_lower,
@@ -564,6 +658,10 @@ def _find_ui_logic_evidence(
         category
         for category, pattern in UI_LOGIC_PATTERNS.items()
         if pattern.search(changed_text)
+        and (category != "script" or any(
+            PurePosixPath(item.path).suffix.lower() in {".jsx", ".tsx", ".vue", ".html", ".svg"}
+            for item in diff.files
+        ))
     ]
 
     return evidence
