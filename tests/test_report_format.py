@@ -285,6 +285,30 @@ class ReportTests(unittest.TestCase):
             failed,
         )
 
+    def test_format_session_feedback_bounds_oversized_report_path(self):
+        """验证超长报告路径被标记截断且反馈仍遵守 UTF-8 字节上限。"""
+        from codex_task_review.report_format import MAX_SESSION_FEEDBACK_BYTES
+        from codex_task_review.report_format import format_session_feedback
+
+        with temporary_workspace() as workspace:
+            _, _, _, review = make_report_data(
+                workspace,
+                raw_output="No findings",
+            )
+            report_path = (
+                Path("C:/repo")
+                / ("segment" * 2000)
+                / "code-review-final.md"
+            )
+            feedback = format_session_feedback(review, report_path)
+
+        self.assertLessEqual(
+            len(feedback.encode("utf-8")),
+            MAX_SESSION_FEEDBACK_BYTES,
+        )
+        self.assertIn("报告路径已截断", feedback)
+        self.assertIn("code-review-final.md", feedback)
+
     def test_format_session_feedback_bounds_text_and_preserves_report_path(
         self,
     ):

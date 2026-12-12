@@ -16,6 +16,7 @@ from .models import TaskState
 
 MAX_REVIEW_OUTPUT_BYTES = 64 * 1024
 MAX_SESSION_FEEDBACK_BYTES = 4 * 1024
+MAX_FEEDBACK_REPORT_LINE_BYTES = 1024
 NO_FINDING_PHRASES = frozenset(
     {
         "no findings",
@@ -421,6 +422,48 @@ def _bounded_error_text(
     return normalized
 
 
+def _bound_report_line(report_line: str) -> str:
+    """将报告状态压为单行并限制 UTF-8 字节数，超长时保留首尾路径片段。
+
+    Args:
+        report_line: 报告路径或报告写入错误说明。
+
+    Returns:
+        不超过配置字节上限的单行报告状态，截断时附带明确提示。
+    """
+
+    normalized = " ".join(report_line.split())
+    encoded = normalized.encode(
+        "utf-8",
+        errors="replace",
+    )
+
+    if len(encoded) <= MAX_FEEDBACK_REPORT_LINE_BYTES:
+        return normalized
+
+    is_report_path = normalized.startswith("完整报告：")
+    marker = (
+        "…（报告路径已截断）…"
+        if is_report_path
+        else "…（报告信息已截断）…"
+    )
+    marker_bytes = len(
+        marker.encode("utf-8"),
+    )
+    content_budget = MAX_FEEDBACK_REPORT_LINE_BYTES - marker_bytes
+    prefix_budget = content_budget // 2
+    suffix_budget = content_budget - prefix_budget
+    prefix = encoded[:prefix_budget].decode(
+        "utf-8",
+        errors="ignore",
+    )
+    suffix = encoded[-suffix_budget:].decode(
+        "utf-8",
+        errors="ignore",
+    )
+    return f"{prefix}{marker}{suffix}"
+
+
 def _bound_session_feedback(
     body: str,
     report_line: str,
@@ -435,6 +478,7 @@ def _bound_session_feedback(
         UTF-8 字节数不超过会话上限的反馈文本。
     """
 
+    report_line = _bound_report_line(report_line)
     complete_text = f"{body}\n\n{report_line}"
     encoded_text = complete_text.encode(
         "utf-8",
