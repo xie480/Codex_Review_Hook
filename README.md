@@ -4,31 +4,32 @@
 
 Codex Task Review 是一个独立的 Codex 插件。它在任务开始时保存仓库快照，在任务结束时只比较本轮变更；符合规则的任务会交由 `codex exec --output-schema` 检查，并把结果写入仓库内的 Markdown 报告。
 
-插件不会修改用户文件或真实 Git Index，也不会自动暂存或提交。Reviewer 成功或失败后，Hook 会让当前会话续跑一次并汇报结果；审查失败不会阻止主任务继续。
+插件不会修改用户文件或真实 Git Index，也不会自动暂存或提交。它会等任务及后续补充全部完成后才运行 Reviewer，并通过 Hook 通知回传结果；审查失败不会阻止主任务继续。
 
 > 插件通过 GitHub Marketplace 或本地仓库安装，包含 Codex 生命周期 Hooks。用户必须在 Codex 中检查并信任 Hooks 后，它们才会运行。含生命周期 Hooks 的插件目前不能提交到 OpenAI 公共插件目录。
 
 ## 工作流程
 
-1. `UserPromptSubmit` 将任务 Prompt 与临时 Git 起始快照关联到当前 session 和 turn。
-2. `Stop` 创建最终快照，计算起始与最终 Tree 之间的任务级 Diff。
-3. 本地分类器跳过无变化、普通文档、低风险小修复和纯视觉 UI 变更；复杂任务、高风险变更和 UI 业务逻辑会运行 Reviewer。
-4. Reviewer 在只读临时工作区执行 `codex exec --ephemeral --sandbox read-only --output-schema <schema> -`，只接收当前任务 Diff。
-5. 插件在仓库内写入 `.codex/reviews/code-review-YYYY-MM-DD-HH-mm-ss.md`。
+1. `UserPromptSubmit` 为当前 session 保存起始 Git 快照与任务请求。同一 session 在完成前收到的补充请求会沿用这份快照并累积任务描述。
+2. 每次 `Stop` 都先检查助手末条消息中的隐藏完成标记。没有标记时保留任务状态并跳过快照和 Review；只有助手确认任务及补充均完成后，才会输出标记。
+3. 自动上下文压缩后，`SessionStart` Hook 会重新注入完成协议，避免压缩丢失这一约束。
+4. 完成后创建最终快照，计算起始与最终 Tree 之间的任务级 Diff。本地分类器跳过无变化、普通文档、低风险小修复和纯视觉 UI 变更；复杂任务、高风险变更和 UI 业务逻辑会运行 Reviewer。
+5. Reviewer 在只读临时工作区执行 `codex exec --ephemeral --sandbox read-only --output-schema <schema> -`，只接收当前任务 Diff。
+6. 插件在仓库内写入 `.codex/reviews/code-review-YYYY-MM-DD-HH-mm-ss.md`。
 
 报告在最终快照和 Diff 完成之后才写入，因此不会混入产生该报告的当前任务 Diff。插件不会修改目标仓库的 `.gitignore`；如果你不希望报告显示为未跟踪文件，可在目标仓库手动忽略 `.codex/reviews/`。
 
-主线程中断时，Interrupt 只删除当前会话和轮次对应的快照状态。事件字段和续跑语义见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。
+主线程中断时，Interrupt 只删除当前会话的活动快照状态。事件字段和上下文注入语义见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。
 
 ## 当前会话反馈
 
-Stop Hook 执行期间，Codex 会显示 Hook 状态文案。需要审查的任务会同步运行只读 Reviewer；Reviewer 的 CLI 输出不会逐条流式显示。
+Stop Hook 执行期间，Codex 会显示 Hook 状态文案。任务未完成时 Hook 只保留快照，不启动 Reviewer；任务完成后，需要审查的变更才会同步运行只读 Reviewer。Reviewer 的 CLI 输出不会逐条流式显示。
 
-Reviewer 成功或失败后，插件先写入 Markdown 报告，再要求 Codex 在当前会话续跑一次。续跑消息会包含总体结论、按 P0–P3 分组的 findings 摘要，以及完整报告路径。无发现、审查失败和报告写入失败都会明确标记，不会把失败描述为通过。超长摘要会优先保留高严重级别内容并提示查看完整报告。
+Reviewer 成功或失败后，插件先写入 Markdown 报告，再通过 Hook 通知返回总体结论、按 P0–P3 分组的 findings 摘要和完整报告路径。无发现、审查失败和报告写入失败都会明确标记，不会把失败描述为通过。超长摘要会优先保留高严重级别内容并提示查看完整报告。
 
-本功能默认只向当前会话回传并汇报结果，不自动修复代码。跳过审查的任务会返回跳过原因，不触发额外的模型续跑。因为状态文案覆盖整个 Stop 流程，快速跳过时也可能短暂显示。
+本功能默认只向当前会话回传审查结果，不自动修复代码。跳过审查的任务会返回跳过原因，也不会额外调用主 Agent。因为状态文案覆盖整个 Stop 流程，未完成时也可能短暂显示。
 
-审查结束后的续跑会增加一次主 Agent 调用。Reviewer 仍在只读临时工作区运行，原始任务快照、Git Index 和报告写入顺序保持不变。
+Reviewer 在只读临时工作区运行；原始任务快照、Git Index 和报告写入顺序保持不变。
 
 ## 环境要求
 

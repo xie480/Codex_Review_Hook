@@ -63,7 +63,9 @@ class ReportTests(unittest.TestCase):
                         "turn_id": "report-failure-turn",
                         "cwd": str(repo_root),
                         "stop_hook_active": False,
-                        "last_assistant_message": "done",
+                        "last_assistant_message": (
+                            "done <!-- codex-task-review:complete -->"
+                        ),
                     }
                 )
 
@@ -73,10 +75,6 @@ class ReportTests(unittest.TestCase):
                 )
 
         result = stop_output.to_dict()
-        self.assertEqual(
-            result["decision"],
-            "block",
-        )
         self.assertIn(
             "report_write_failed",
             result["systemMessage"],
@@ -87,11 +85,11 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIn(
             "报告写入失败",
-            result["reason"],
+            result["systemMessage"],
         )
         self.assertNotIn(
             "完整报告：",
-            result["reason"],
+            result["systemMessage"],
         )
         self.assertIsNone(stored)
         review_runner.run.assert_called_once()
@@ -190,7 +188,9 @@ class ReportTests(unittest.TestCase):
                         "turn_id": "report-flow-turn",
                         "cwd": str(repo_root),
                         "stop_hook_active": False,
-                        "last_assistant_message": "done",
+                        "last_assistant_message": (
+                            "done <!-- codex-task-review:complete -->"
+                        ),
                     }
                 )
 
@@ -217,13 +217,9 @@ class ReportTests(unittest.TestCase):
             str(report_path),
             stop_result["systemMessage"],
         )
-        self.assertEqual(
-            stop_result["decision"],
-            "block",
-        )
         self.assertIn(
             str(report_path),
-            stop_result["reason"],
+            stop_result["systemMessage"],
         )
         self.assertIsNone(stored)
         review_runner.run.assert_called_once()

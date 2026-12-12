@@ -85,7 +85,7 @@ class DiffResult:
 
 @dataclass(frozen=True)
 class TaskState:
-    """保存任务开始阶段用于 Stop Hook 的最小状态。"""
+    """保存跨轮任务的起始快照、累计请求和当前轮次身份。"""
 
     identity: TaskIdentity
     repo_root: Path

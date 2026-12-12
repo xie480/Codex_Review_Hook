@@ -135,34 +135,36 @@ class HookInput:
 
 @dataclass(frozen=True)
 class HookOutput:
-    """生成 Codex 通用通知或 Stop 续跑输出。"""
+    """生成 Codex 通知或向指定生命周期事件注入上下文。"""
 
     status: str
     reason_code: str
     message: str
-    continuation_reason: str | None = None
+    hook_event_name: str | None = None
+    additional_context: str | None = None
 
     def to_dict(
         self,
     ) -> dict[str, Any]:
-        """生成普通 Hook 通知或一次 Stop 续跑所需的 JSON 字段。
+        """生成可继续执行的 Hook 通知和可选的事件专属上下文。
 
         Returns:
-            普通通知包含 `continue: true` 和 `systemMessage`；设置续跑原因时返回
-            Stop 专用的 `decision: block`、`reason` 与 `systemMessage`。
+            普通通知包含 `continue: true` 和 `systemMessage`；有额外上下文时
+            返回 Codex 支持的 `hookSpecificOutput` 对象。
         """
 
         output: dict[str, Any] = {
             "systemMessage": (
                 f"[codex-task-review][{self.status}][{self.reason_code}] "
                 f"{self.message}"
-            )
+            ),
+            "continue": True,
         }
 
-        if self.continuation_reason is None:
-            output["continue"] = True
-        else:
-            output["decision"] = "block"
-            output["reason"] = self.continuation_reason
+        if self.additional_context is not None:
+            output["hookSpecificOutput"] = {
+                "hookEventName": self.hook_event_name,
+                "additionalContext": self.additional_context,
+            }
 
         return output

@@ -1,5 +1,19 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "^compact$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/task_review.py\"",
+            "commandWindows": "py -3 \"${PLUGIN_ROOT}\\hooks\\task_review.py\"",
+            "timeout": 30,
+            "statusMessage": "正在恢复任务完成协议"
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [
@@ -21,7 +35,7 @@
             "command": "python3 \"${PLUGIN_ROOT}/hooks/task_review.py\"",
             "commandWindows": "py -3 \"${PLUGIN_ROOT}\\hooks\\task_review.py\"",
             "timeout": 660,
-            "statusMessage": "Codex Task Review：正在检查本轮变更并进行只读审查"
+            "statusMessage": "Codex Task Review：等待任务完成并检查变更"
           }
         ]
       }

@@ -1,4 +1,4 @@
-"""Codex UserPromptSubmit 与 Stop 的跨平台 JSON Hook 入口。"""
+"""Codex SessionStart、UserPromptSubmit 与 Stop 的跨平台 JSON Hook 入口。"""
 
 from __future__ import annotations
 
@@ -105,6 +105,26 @@ def main() -> int:
                 "Hook stdin 不是有效 JSON，插件已安全跳过",
             )
         )
+
+        return 0
+
+    if (
+        isinstance(payload, dict)
+        and payload.get("hook_event_name") == "SessionStart"
+    ):
+        from codex_task_review.task_protocol import TASK_COMPLETION_INSTRUCTION
+
+        if payload.get("source") == "compact":
+            _serialize_output(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": TASK_COMPLETION_INSTRUCTION,
+                    }
+                }
+            )
+        else:
+            _serialize_output({"continue": True})
 
         return 0
 

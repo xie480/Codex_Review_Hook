@@ -1,4 +1,4 @@
-"""PLUGIN_DATA 中按 session 与 turn 隔离的原子任务状态存储。"""
+"""PLUGIN_DATA 中按 session 保存未完成任务状态的原子存储。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .models import TaskState
 
 
 class TaskStateStore:
-    """为每个 Codex session/turn 保存单独的任务开始快照。"""
+    """为每个 Codex session 保存一份可跨 turn 延续的任务快照。"""
 
     def __init__(
         self,
@@ -32,26 +32,17 @@ class TaskStateStore:
         self,
         identity: TaskIdentity,
     ) -> Path:
-        """根据完整任务身份生成不可控路径片段的状态文件路径。
+        """根据会话标识生成不可控路径片段的活动任务状态路径。
 
         Args:
-            identity: 由 session_id 和 turn_id 组成的任务身份。
+            identity: 由 session_id 和当前 turn_id 组成的任务身份。
 
         Returns:
-            位于 tasks 目录、以身份摘要命名的 JSON 文件路径。
+            位于 tasks 目录、以 session_id 摘要命名的 JSON 文件路径。
         """
 
-        identity_bytes = (
-            f"{identity.session_id}\0{identity.turn_id}"
-        ).encode(
-            "utf-8",
-            errors="surrogatepass",
-        )
-        identity_digest = hashlib.sha256(
-            identity_bytes
-        ).hexdigest()
-
-        return self.tasks_root / f"{identity_digest}.json"
+        digest = self._session_digest(identity.session_id)
+        return self.tasks_root / f"{digest}.json"
 
     def save(
         self,
@@ -127,16 +118,52 @@ class TaskStateStore:
         self,
         identity: TaskIdentity,
     ) -> TaskState | None:
-        """读取并校验指定任务状态，损坏状态视为不存在。
+        """读取并校验当前轮次对应的活动任务状态。
 
         Args:
-            identity: 要读取的 session/turn 任务身份。
+            identity: 当前 Stop 或 Interrupt 的会话和轮次身份。
+
+        Returns:
+            当前轮次匹配的活动任务状态；缺失、损坏或轮次不匹配时返回 None。
+        """
+
+        return self._load(
+            identity.session_id,
+            expected_turn_id=identity.turn_id,
+        )
+
+    def load_for_session(
+        self,
+        session_id: str,
+    ) -> TaskState | None:
+        """读取同一会话尚未显式完成的任务，不要求轮次相同。
+
+        Args:
+            session_id: Codex 会话标识。
+
+        Returns:
+            校验成功的活动任务状态；文件缺失或损坏时返回 None。
+        """
+
+        return self._load(session_id)
+
+    def _load(
+        self,
+        session_id: str,
+        expected_turn_id: str | None = None,
+    ) -> TaskState | None:
+        """读取并校验会话状态，可选检查当前轮次身份。
+
+        Args:
+            session_id: Codex 会话标识。
+            expected_turn_id: 提供时要求状态属于该轮次。
 
         Returns:
             校验成功的任务状态；文件缺失、损坏或身份不匹配时返回 None。
         """
 
-        state_path = self.path_for(identity)
+        digest = self._session_digest(session_id)
+        state_path = self.tasks_root / f"{digest}.json"
 
         try:
             payload = json.loads(
@@ -154,13 +181,11 @@ class TaskStateStore:
         if not isinstance(payload, dict):
             return None
 
-        if (
-            payload.get("session_id") != identity.session_id
-            or payload.get("turn_id") != identity.turn_id
-        ):
+        if payload.get("session_id") != session_id:
             return None
 
         required_fields = (
+            "turn_id",
             "repo_root",
             "base_tree",
             "prompt",
@@ -174,8 +199,17 @@ class TaskStateStore:
         ):
             return None
 
+        if (
+            expected_turn_id is not None
+            and payload["turn_id"] != expected_turn_id
+        ):
+            return None
+
         return TaskState(
-            identity=identity,
+            identity=TaskIdentity(
+                session_id,
+                payload["turn_id"],
+            ),
             repo_root=Path(
                 payload["repo_root"],
             ),
@@ -195,9 +229,28 @@ class TaskStateStore:
             identity: 要删除的任务身份。
 
         Returns:
-            无；文件不存在时保持静默。
+            无；只删除仍属于指定 turn 的活动状态。
         """
 
-        self.path_for(identity).unlink(
-            missing_ok=True,
-        )
+        if self.load(identity) is not None:
+            self.path_for(identity).unlink(missing_ok=True)
+
+    @staticmethod
+    def _session_digest(
+        session_id: str,
+    ) -> str:
+        """把会话标识转换为不含用户可控路径片段的文件名。
+
+        Args:
+            session_id: Codex 会话标识。
+
+        Returns:
+            用作活动任务状态文件名的 SHA-256 摘要。
+        """
+
+        return hashlib.sha256(
+            session_id.encode(
+                "utf-8",
+                errors="surrogatepass",
+            )
+        ).hexdigest()

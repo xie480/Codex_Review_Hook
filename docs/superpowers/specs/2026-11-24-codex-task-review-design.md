@@ -55,23 +55,23 @@
 
 ```mermaid
 flowchart TD
-    A[UserPromptSubmit Hook] --> B[读取 Hook JSON]
-    B --> C[定位 Git 仓库]
-    C --> D[临时 Index 快照]
-    D --> E[PLUGIN_DATA/tasks/session-turn.json]
-    F[Stop Hook] --> G[读取任务状态]
-    G --> H{stop_hook_active?}
-    H -- 是 --> I[输出跳过 JSON]
-    H -- 否 --> J[生成结束快照]
-    J --> K[git diff BASE_TREE FINAL_TREE]
-    K --> L[任务分类器]
-    L --> M{是否需要 Review?}
-    M -- 否 --> N[输出确定性跳过原因]
-    M -- 是 --> O[限制 Diff 大小]
-    O --> P[codex review - 只读子进程]
-    P --> Q[报告生成器]
-    Q --> R[.codex/reviews/code-review-时间.md]
-    R --> S[输出合法 JSON 与用户可读摘要]
+    A[UserPromptSubmit] --> B[读取 session 活动任务]
+    B --> C{同仓库存在未完成任务?}
+    C -- 是 --> D[沿用起始 Tree 并追加 Prompt]
+    C -- 否 --> E[捕获新的起始 Tree]
+    D --> F[保存 session 任务状态]
+    E --> F
+    F --> G[助手继续执行任务]
+    G --> H[Stop Hook]
+    H --> I{末条消息含完成标记?}
+    I -- 否 --> J[保留状态并跳过 Review]
+    I -- 是 --> K[生成最终快照与任务 Diff]
+    K --> L[分类并决定是否 Review]
+    L --> M{需要 Review?}
+    M -- 否 --> N[输出跳过原因并清理状态]
+    M -- 是 --> O[只读 Reviewer 与报告生成]
+    O --> P[通知审查摘要并清理状态]
+    Q[SessionStart: compact] --> G
 ```
 
 ### 入口与模块
@@ -101,18 +101,19 @@ flowchart TD
 ## 状态与并发
 
 - 状态根目录：`${PLUGIN_DATA}/tasks/`。
-- 键格式：对 `session_id`、`turn_id` 做安全编码后组合，禁止直接使用用户可控路径片段。
+- 每个 session 保存一份活动任务状态，文件名由 `session_id` 的 SHA-256 摘要生成；文件中保留当前 `turn_id`，用于拒绝旧轮次的 Stop 和 Interrupt。
 - 写入采用同目录临时文件 + `os.replace`，读取失败时不回退到整个分支 Diff。
-- 同一任务 Stop 重入时，`stop_hook_active` 或已完成标志均只输出一次安全跳过结果。
-- 状态包含仓库根、开始 Tree ID、开始时间、Prompt 摘要、配置版本；结束后只清理当前任务文件。
+- 同一 session 的补充请求沿用原始仓库根和开始 Tree，并累积 Prompt；切换仓库时才放弃旧状态并创建新快照。
+- Stop 未检测到隐藏完成标记时只保留状态并返回，不捕获最终快照、不分类、不启动 Reviewer。
+- 状态包含仓库根、开始 Tree ID、开始时间、累积 Prompt、配置版本和当前轮次；任务完成或 Interrupt 后清理当前活动状态。
 
 ## Hook 输入输出契约
 
 入口只接受 stdin 的一个 JSON 对象，不读取命令行拼接参数。`UserPromptSubmit` 至少读取并校验 `session_id`、`turn_id`、`cwd`、`prompt`、`hook_event_name`；`Stop` 至少读取并校验 `session_id`、`turn_id`、`cwd`、`stop_hook_active`、`last_assistant_message`、`hook_event_name`。`transcript_path`、`model`、`permission_mode` 等额外字段原样忽略。
 
-入口始终输出可解析的 JSON，成功、跳过、缺少状态、仓库不是 Git、无初始 `HEAD`、仓库根变化、Diff 超限、Reviewer 失败和递归保护都使用 `continue: true`，并在 `systemMessage` 中给出原因；不输出 `decision: "block"`。为便于测试与诊断，内部状态摘要使用固定的 `status` 与 `reason_code` 生成消息，但不添加 Codex 未声明的顶层字段。
+入口始终输出可解析的 JSON，成功、延后、跳过、缺少状态、仓库不是 Git、无初始 `HEAD`、仓库根变化、Diff 超限、Reviewer 失败和递归保护都使用 `continue: true`，并在 `systemMessage` 中给出原因；不输出 `decision: "block"`。`UserPromptSubmit` 用 `hookSpecificOutput.additionalContext` 注入完成协议；`SessionStart` 的 `compact` 来源会重新注入该协议。Review 结束后以 Hook 通知返回结果，不再要求主 Agent 额外续跑。为便于测试与诊断，内部状态摘要使用固定的 `status` 与 `reason_code` 生成消息，但不添加 Codex 未声明的顶层字段。
 
-`UserPromptSubmit` 成功时保存状态并输出“任务快照已记录”；输入校验失败时不创建状态。`Stop` 成功时先完成快照与 Diff，再执行分类/审查/报告；找不到对应状态时严禁退化为 `git diff HEAD` 或分支 Diff，直接输出缺少状态原因。
+`UserPromptSubmit` 成功时保存状态并输出“任务快照已记录”或“已沿用未完成任务的起始快照”；输入校验失败时不创建状态。`Stop` 只有在 `last_assistant_message` 含隐藏完成标记时才捕获最终快照、计算 Diff 并执行分类/审查/报告。找不到对应状态时严禁退化为 `git diff HEAD` 或分支 Diff，直接输出缺少状态原因。
 
 ## 任务分类
 

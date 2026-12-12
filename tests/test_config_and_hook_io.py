@@ -190,35 +190,29 @@ class ConfigAndHookIoTests(unittest.TestCase):
             },
         )
 
-    def test_hook_output_returns_stop_continuation_when_requested(
+    def test_hook_output_adds_event_specific_context_without_blocking(
         self,
     ):
-        """验证显式续跑输出使用 Stop 专用字段且不混入普通放行字段。"""
+        """验证事件上下文通过标准字段注入且 Hook 始终放行。"""
 
         from codex_task_review.hook_io import HookOutput
 
         output = HookOutput(
-            "reviewed",
-            "review_completed",
-            "审查已完成",
-            continuation_reason="请在当前会话汇报审查结果。",
+            "recorded",
+            "snapshot_recorded",
+            "任务快照已记录",
+            hook_event_name="UserPromptSubmit",
+            additional_context="任务完成协议",
         ).to_dict()
 
+        self.assertTrue(output["continue"])
+        self.assertNotIn("decision", output)
         self.assertEqual(
-            output["decision"],
-            "block",
-        )
-        self.assertEqual(
-            output["reason"],
-            "请在当前会话汇报审查结果。",
-        )
-        self.assertNotIn(
-            "continue",
-            output,
-        )
-        self.assertIn(
-            "review_completed",
-            output["systemMessage"],
+            output["hookSpecificOutput"],
+            {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": "任务完成协议",
+            },
         )
 
 

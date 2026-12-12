@@ -22,17 +22,41 @@ class HookIntegrationTests(unittest.TestCase):
     """验证 Codex Hook 从任务开始到 Markdown 报告的端到端行为。"""
 
     def test_interrupt_removes_only_current_state(self):
-        """验证 Interrupt 仅清理指定轮次，重复通知不会触发审查。"""
+        """验证 Interrupt 仅清理指定会话，重复通知不会触发审查。"""
         with temporary_workspace() as workspace, temporary_git_repository() as repo:
             data = workspace / "data"
             fake = self._install_fake_codex(workspace)
-            for turn in ("a", "b"):
-                self._invoke_hook("UserPromptSubmit", repo, data, fake, "s", turn, "test")
+            for session in ("session-a", "session-b"):
+                self._invoke_hook(
+                    "UserPromptSubmit",
+                    repo,
+                    data,
+                    fake,
+                    session,
+                    "turn-a",
+                    "test",
+                )
             for _ in range(2):
-                result = self._invoke_hook("Interrupt", repo, data, fake, "s", "a", "")
+                result = self._invoke_hook(
+                    "Interrupt",
+                    repo,
+                    data,
+                    fake,
+                    "session-a",
+                    "turn-a",
+                    "",
+                )
                 self.assertEqual(result, {})
             self.assertEqual(len(list((data / "tasks").glob("*.json"))), 1)
-            result = self._invoke_hook("Stop", repo, data, fake, "s", "b", "")
+            result = self._invoke_hook(
+                "Stop",
+                repo,
+                data,
+                fake,
+                "session-b",
+                "turn-a",
+                "",
+            )
             self.assertIn("no_changes", result["systemMessage"])
 
     def test_large_docs_do_not_exhaust_code_budget(self):
@@ -155,13 +179,9 @@ class HookIntegrationTests(unittest.TestCase):
                     "review_completed",
                     first_stop["systemMessage"],
                 )
-                self.assertEqual(
-                    first_stop["decision"],
-                    "block",
-                )
                 self.assertIn(
                     "未发现可操作问题",
-                    first_stop["reason"],
+                    first_stop["systemMessage"],
                 )
                 self.assertEqual(
                     first_index,
@@ -197,7 +217,7 @@ class HookIntegrationTests(unittest.TestCase):
                 )
                 self.assertIn(
                     str(first_reports[0]),
-                    first_stop["reason"],
+                    first_stop["systemMessage"],
                 )
 
                 continuation_stop = self._invoke_hook(
@@ -210,12 +230,9 @@ class HookIntegrationTests(unittest.TestCase):
                     "Add an authentication validator.",
                     stop_hook_active=True,
                 )
-                self.assertNotIn(
-                    "decision",
-                    continuation_stop,
-                )
+                self.assertNotIn("decision", continuation_stop)
                 self.assertIn(
-                    "stop_hook_active",
+                    "missing_task_state",
                     continuation_stop["systemMessage"],
                 )
                 self.assertEqual(
@@ -329,6 +346,130 @@ class HookIntegrationTests(unittest.TestCase):
                     second_report,
                 )
 
+    def test_review_waits_for_final_turn_and_covers_follow_up_changes(
+        self,
+    ):
+        """验证跨轮补充沿用原快照，直到完成标记出现才审查全部改动。"""
+
+        with temporary_workspace() as workspace:
+            fake_bin = self._install_fake_codex(workspace)
+            data_root = workspace / "plugin-data"
+
+            with temporary_git_repository() as repo_root:
+                first_prompt = "Add the request parser."
+                second_prompt = "Follow up: add validation."
+                self._invoke_hook(
+                    "UserPromptSubmit",
+                    repo_root,
+                    data_root,
+                    fake_bin,
+                    "multi-turn-session",
+                    "turn-one",
+                    first_prompt,
+                )
+                (repo_root / "parser.py").write_text(
+                    "def parse_request(value):\n    return value\n",
+                    encoding="utf-8",
+                )
+
+                deferred = self._invoke_hook(
+                    "Stop",
+                    repo_root,
+                    data_root,
+                    fake_bin,
+                    "multi-turn-session",
+                    "turn-one",
+                    first_prompt,
+                    completion_marker=False,
+                )
+                self.assertIn(
+                    "task_not_complete",
+                    deferred["systemMessage"],
+                )
+                self.assertFalse(
+                    (repo_root / ".codex" / "reviews").exists(),
+                )
+
+                continued = self._invoke_hook(
+                    "UserPromptSubmit",
+                    repo_root,
+                    data_root,
+                    fake_bin,
+                    "multi-turn-session",
+                    "turn-two",
+                    second_prompt,
+                )
+                self.assertIn(
+                    "task_continued",
+                    continued["systemMessage"],
+                )
+                (repo_root / "validation.py").write_text(
+                    "def validate_request(value):\n    return bool(value)\n",
+                    encoding="utf-8",
+                )
+
+                completed = self._invoke_hook(
+                    "Stop",
+                    repo_root,
+                    data_root,
+                    fake_bin,
+                    "multi-turn-session",
+                    "turn-two",
+                    second_prompt,
+                )
+
+                reports = list(
+                    (repo_root / ".codex" / "reviews").glob("*.md"),
+                )
+                self.assertEqual(len(reports), 1)
+                report = reports[0].read_text(encoding="utf-8")
+
+        self.assertIn("review_completed", completed["systemMessage"])
+        self.assertIn("parser.py", report)
+        self.assertIn("validation.py", report)
+        self.assertIn(first_prompt, report)
+        self.assertIn(second_prompt, report)
+
+    def test_session_start_compaction_restores_completion_protocol(
+        self,
+    ):
+        """验证自动压缩后 Hook 会重新注入任务完成协议。"""
+
+        process = subprocess.run(
+            [
+                sys.executable,
+                str(HOOK_ENTRY),
+            ],
+            cwd=PROJECT_ROOT,
+            input=json.dumps(
+                {
+                    "hook_event_name": "SessionStart",
+                    "source": "compact",
+                },
+            ).encode("utf-8"),
+            capture_output=True,
+            env={
+                **os.environ,
+                "PLUGIN_ROOT": str(PROJECT_ROOT),
+                "PLUGIN_DATA": str(
+                    PROJECT_ROOT / ".test-tmp" / "plugin-data",
+                ),
+            },
+            check=False,
+            timeout=10,
+        )
+
+        output = json.loads(process.stdout)
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(
+            output["hookSpecificOutput"]["hookEventName"],
+            "SessionStart",
+        )
+        self.assertIn(
+            "codex-task-review:complete",
+            output["hookSpecificOutput"]["additionalContext"],
+        )
+
     def _install_fake_codex(
         self,
         workspace: Path,
@@ -386,6 +527,7 @@ class HookIntegrationTests(unittest.TestCase):
         turn_id: str,
         prompt: str,
         stop_hook_active: bool = False,
+        completion_marker: bool = True,
     ) -> dict[str, object]:
         """以 Codex 的 stdin 和插件环境变量调用实际 Hook 入口。
 
@@ -398,6 +540,8 @@ class HookIntegrationTests(unittest.TestCase):
             session_id: 本轮 Codex 会话身份。
             turn_id: 本轮 Codex 任务身份。
             prompt: 供任务分类与报告使用的原始请求。
+            stop_hook_active: Codex 标记 Stop Hook 重入时设为真。
+            completion_marker: 是否在末条助手消息中附加任务完成标记。
 
         Returns:
             Hook stdout 解码得到的 JSON 对象。
@@ -410,7 +554,11 @@ class HookIntegrationTests(unittest.TestCase):
             "cwd": str(repo_root),
             "prompt": prompt,
             "stop_hook_active": stop_hook_active,
-            "last_assistant_message": "Task finished.",
+            "last_assistant_message": (
+                "Task finished. <!-- codex-task-review:complete -->"
+                if completion_marker
+                else "Task is still in progress."
+            ),
         }
         environment = os.environ.copy()
         environment["PLUGIN_ROOT"] = str(PROJECT_ROOT)

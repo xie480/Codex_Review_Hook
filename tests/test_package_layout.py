@@ -103,7 +103,7 @@ class PackageLayoutTests(unittest.TestCase):
         )
 
     def test_hook_events_have_portable_and_windows_commands(self):
-        """验证三个事件均配置 Unix 和 Windows Python 入口。"""
+        """验证四个事件均配置 Unix 和 Windows Python 入口。"""
 
         hooks_config = self.load_json(
             "hooks/hooks.json",
@@ -116,6 +116,7 @@ class PackageLayoutTests(unittest.TestCase):
                 "UserPromptSubmit",
                 "Stop",
                 "Interrupt",
+                "SessionStart",
             },
         )
 
@@ -123,6 +124,7 @@ class PackageLayoutTests(unittest.TestCase):
             "UserPromptSubmit",
             "Stop",
             "Interrupt",
+            "SessionStart",
         ):
             with self.subTest(event=event_name):
                 command_hook = event_hooks[event_name][0]["hooks"][0]
@@ -150,7 +152,7 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertLessEqual(event_hooks["Interrupt"][0]["hooks"][0]["timeout"], 3)
         stop_hook = event_hooks["Stop"][0]["hooks"][0]
         self.assertIn(
-            "正在检查本轮变更并进行只读审查",
+            "等待任务完成并检查变更",
             stop_hook["statusMessage"],
         )
         self.assertFalse(

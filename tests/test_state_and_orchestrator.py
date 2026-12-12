@@ -50,10 +50,10 @@ def make_task_state(
 class StateAndOrchestratorTests(unittest.TestCase):
     """验证每轮任务状态独立，Hook 故障时安全放行。"""
 
-    def test_different_sessions_and_turns_have_isolated_state(
+    def test_state_is_scoped_to_session_and_tracks_latest_turn(
         self,
     ):
-        """验证会话或轮次不同的任务不会覆盖彼此状态。"""
+        """验证会话状态跨轮延续，并由新轮次更新状态身份。"""
 
         from codex_task_review.state import TaskStateStore
 
@@ -87,18 +87,26 @@ class StateAndOrchestratorTests(unittest.TestCase):
             for state in states:
                 store.save(state)
 
-            loaded = [
-                store.load(state.identity)
-                for state in states
-            ]
+            first_turn = store.load(states[0].identity)
+            latest_turn = store.load(states[1].identity)
+            second_session = store.load(states[2].identity)
+            active_task = store.load_for_session("session-a")
 
         self.assertEqual(
-            [state.prompt for state in loaded if state is not None],
-            [
-                "first task",
-                "second turn",
-                "second session",
-            ],
+            first_turn,
+            None,
+        )
+        self.assertEqual(
+            latest_turn.prompt if latest_turn is not None else None,
+            "second turn",
+        )
+        self.assertEqual(
+            second_session.prompt if second_session is not None else None,
+            "second session",
+        )
+        self.assertEqual(
+            active_task.identity.turn_id if active_task is not None else None,
+            "turn-2",
         )
 
     def test_parallel_state_writes_do_not_overwrite_other_tasks(
@@ -116,7 +124,7 @@ class StateAndOrchestratorTests(unittest.TestCase):
             )
             states = [
                 make_task_state(
-                    "session-parallel",
+                    f"session-parallel-{index}",
                     f"turn-{index}",
                     repo_root,
                     f"prompt-{index}",
@@ -206,37 +214,72 @@ class StateAndOrchestratorTests(unittest.TestCase):
             result["systemMessage"],
         )
 
-    def test_stop_hook_active_is_a_safe_no_op(
+    def test_stop_without_completion_marker_defers_and_preserves_state(
         self,
     ):
-        """验证 Stop 重入时立即放行且不执行快照。"""
+        """验证未显式完成时不启动审查并保留任务快照。"""
 
+        from unittest.mock import Mock
+        from unittest.mock import patch
+
+        from codex_task_review.hook_io import HookInput
         from codex_task_review.orchestrator import TaskOrchestrator
+        from codex_task_review.state import TaskStateStore
 
         with temporary_workspace() as workspace:
-            orchestrator = TaskOrchestrator(
-                workspace / "plugin-data",
-            )
-            hook_input = HookInput.from_payload(
-                {
-                    "hook_event_name": "Stop",
-                    "session_id": "active-session",
-                    "turn_id": "active-turn",
-                    "cwd": str(workspace / "not-a-git-repository"),
-                    "stop_hook_active": True,
-                    "last_assistant_message": "",
-                }
-            )
+            with temporary_git_repository() as repo_root:
+                data_root = workspace / "plugin-data"
+                review_runner = Mock()
+                orchestrator = TaskOrchestrator(
+                    data_root,
+                    review_runner=review_runner,
+                )
+                prompt_input = HookInput.from_payload(
+                    {
+                        "hook_event_name": "UserPromptSubmit",
+                        "session_id": "active-session",
+                        "turn_id": "active-turn",
+                        "cwd": str(repo_root),
+                        "prompt": "add a feature",
+                    }
+                )
+                orchestrator.handle_user_prompt_submit(prompt_input)
+                (repo_root / "feature.py").write_text(
+                    "value = 1\n",
+                    encoding="utf-8",
+                )
+                hook_input = HookInput.from_payload(
+                    {
+                        "hook_event_name": "Stop",
+                        "session_id": "active-session",
+                        "turn_id": "active-turn",
+                        "cwd": str(repo_root),
+                        "stop_hook_active": True,
+                        "last_assistant_message": (
+                            "仍在继续 <!-- codex-task-review:complete --> 后面还有步骤"
+                        ),
+                    }
+                )
 
-            output = orchestrator.handle_stop(hook_input)
+                with patch(
+                    "codex_task_review.orchestrator.GitRepository.find",
+                ) as find_repository, patch(
+                    "codex_task_review.orchestrator.GitSnapshotter.capture",
+                ) as capture:
+                    output = orchestrator.handle_stop(hook_input)
+                stored = TaskStateStore(data_root).load(
+                    hook_input.identity,
+                )
 
-        self.assertIn(
-            "stop_hook_active",
-            output.to_dict()["systemMessage"],
-        )
+        result = output.to_dict()
+        self.assertIn("task_not_complete", result["systemMessage"])
+        self.assertIsNotNone(stored)
+        find_repository.assert_not_called()
+        capture.assert_not_called()
+        review_runner.run.assert_not_called()
         self.assertNotIn(
             "decision",
-            output.to_dict(),
+            result,
         )
 
     def test_prompt_submit_stores_snapshot_and_stop_invokes_reviewer(
@@ -279,6 +322,12 @@ class StateAndOrchestratorTests(unittest.TestCase):
                     "snapshot_recorded",
                     prompt_output.to_dict()["systemMessage"],
                 )
+                self.assertIn(
+                    "codex-task-review:complete",
+                    prompt_output.to_dict()["hookSpecificOutput"][
+                        "additionalContext"
+                    ],
+                )
 
                 new_file = repo_root / "new feature.txt"
                 new_file.write_text(
@@ -292,7 +341,9 @@ class StateAndOrchestratorTests(unittest.TestCase):
                         "turn_id": "turn-flow",
                         "cwd": str(repo_root),
                         "stop_hook_active": False,
-                        "last_assistant_message": "finished",
+                        "last_assistant_message": (
+                            "finished <!-- codex-task-review:complete -->"
+                        ),
                     }
                 )
 
@@ -306,17 +357,13 @@ class StateAndOrchestratorTests(unittest.TestCase):
             "review_completed",
             stop_result["systemMessage"],
         )
-        self.assertEqual(
-            stop_result["decision"],
-            "block",
-        )
         self.assertIn(
             "未发现可操作问题",
-            stop_result["reason"],
+            stop_result["systemMessage"],
         )
         self.assertIn(
             "报告：",
-            stop_result["reason"],
+            stop_result["systemMessage"],
         )
         self.assertIsNone(stored)
         review_runner.run.assert_called_once()
@@ -360,7 +407,9 @@ class StateAndOrchestratorTests(unittest.TestCase):
                         "turn_id": "turn-skip",
                         "cwd": str(repo_root),
                         "stop_hook_active": False,
-                        "last_assistant_message": "done",
+                        "last_assistant_message": (
+                            "done <!-- codex-task-review:complete -->"
+                        ),
                     }
                 )
 
@@ -422,7 +471,9 @@ class StateAndOrchestratorTests(unittest.TestCase):
                         "turn_id": "turn-review",
                         "cwd": str(repo_root),
                         "stop_hook_active": False,
-                        "last_assistant_message": "done",
+                        "last_assistant_message": (
+                            "done <!-- codex-task-review:complete -->"
+                        ),
                     }
                 )
 
@@ -435,17 +486,13 @@ class StateAndOrchestratorTests(unittest.TestCase):
             "review_failed",
             stop_output.to_dict()["systemMessage"],
         )
-        self.assertEqual(
-            stop_output.to_dict()["decision"],
-            "block",
-        )
         self.assertIn(
             "审查未完成，不能视为审查通过",
-            stop_output.to_dict()["reason"],
+            stop_output.to_dict()["systemMessage"],
         )
         self.assertIn(
             "Codex CLI unavailable",
-            stop_output.to_dict()["reason"],
+            stop_output.to_dict()["systemMessage"],
         )
         self.assertIsNone(stored)
         review_runner.run.assert_called_once()
@@ -495,7 +542,9 @@ class StateAndOrchestratorTests(unittest.TestCase):
                         "turn_id": "turn-invalid-config",
                         "cwd": str(repo_root),
                         "stop_hook_active": False,
-                        "last_assistant_message": "done",
+                        "last_assistant_message": (
+                            "done <!-- codex-task-review:complete -->"
+                        ),
                     }
                 )
 
