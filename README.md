@@ -2,7 +2,7 @@
 
 **按任务边界生成 Git 快照，并对需要关注的变更运行只读 Codex Review。**
 
-Codex Task Review 是一个独立的 Codex 插件。它在任务开始时保存仓库快照，在任务结束时只比较本轮变更；符合规则的任务会交由 `codex review -` 检查，并把结果写入仓库内的 Markdown 报告。
+Codex Task Review 是一个独立的 Codex 插件。它在任务开始时保存仓库快照，在任务结束时只比较本轮变更；符合规则的任务会交由 `codex exec --output-schema` 检查，并把结果写入仓库内的 Markdown 报告。
 
 插件不会修改用户文件或真实 Git Index，也不会自动暂存或提交。Reviewer 成功或失败后，Hook 会让当前会话续跑一次并汇报结果；审查失败不会阻止主任务继续。
 
@@ -12,11 +12,13 @@ Codex Task Review 是一个独立的 Codex 插件。它在任务开始时保存�
 
 1. `UserPromptSubmit` 将任务 Prompt 与临时 Git 起始快照关联到当前 session 和 turn。
 2. `Stop` 创建最终快照，计算起始与最终 Tree 之间的任务级 Diff。
-3. 本地分类器跳过无变化、小型明确 Bug 修复和纯视觉 UI 变更；复杂任务、高风险变更和 UI 业务逻辑会运行 Reviewer。
-4. Reviewer 在只读临时工作区执行 `codex --sandbox read-only review -`，只接收当前任务 Diff。
+3. 本地分类器跳过无变化、普通文档、低风险小修复和纯视觉 UI 变更；复杂任务、高风险变更和 UI 业务逻辑会运行 Reviewer。
+4. Reviewer 在只读临时工作区执行 `codex exec --ephemeral --sandbox read-only --output-schema <schema> -`，只接收当前任务 Diff。
 5. 插件在仓库内写入 `.codex/reviews/code-review-YYYY-MM-DD-HH-mm-ss.md`。
 
 报告在最终快照和 Diff 完成之后才写入，因此不会混入产生该报告的当前任务 Diff。插件不会修改目标仓库的 `.gitignore`；如果你不希望报告显示为未跟踪文件，可在目标仓库手动忽略 `.codex/reviews/`。
+
+主线程中断时，Interrupt 只删除当前会话和轮次对应的快照状态。事件字段和续跑语义见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。
 
 ## 当前会话反馈
 
@@ -30,7 +32,7 @@ Reviewer 成功或失败后，插件先写入 Markdown 报告，再要求 Codex 
 
 ## 环境要求
 
-- Codex CLI，支持 `codex plugin`、生命周期 Hooks 和 `codex review -`。
+- Codex CLI，支持 `codex plugin`、生命周期 Hooks 和 `codex exec --output-schema`。
 - Git 2.x；Windows 推荐 Git for Windows。
 - Python 3.10 或更高版本。Windows 使用 `py -3`；macOS/Linux 使用 `python3`。
 - 插件 Hooks 只在本机 Codex 环境执行。安装插件不会部署云端 Hook 脚本。
@@ -72,7 +74,7 @@ codex plugin list
 
 仓库内 Marketplace 清单已指向本项目根目录插件源：`https://github.com/xie480/codex_task_hook.git`。
 
-CLI 安装只注册并安装插件，不会绕过 Hook 信任流程。回到 Codex 后打开 `/hooks`，检查 `UserPromptSubmit` 和 `Stop` 两个命令及其插件路径，再信任这组 Hook。
+CLI 安装只注册并安装插件，不会绕过 Hook 信任流程。回到 Codex 后打开 `/hooks`，检查 `UserPromptSubmit`、`Stop` 和 `Interrupt` 的命令与插件路径，再信任这组 Hook。
 
 如果你在本地修改了插件，可以创建本地 Marketplace 指向该插件目录；Marketplace 的 `source.path` 必须以 `./` 开始并位于 Marketplace 根目录内。远程安装时则使用仓库里的 `.agents/plugins/marketplace.json`。
 
@@ -121,32 +123,33 @@ Copy-Item examples/task-review.json .codex/task-review.json
 | `max_bugfix_changed_lines` | `80` | 简单 Bug 修复的最大变化行数 |
 | `force_review_marker` | `[review:force]` | 在任务 Prompt 中强制运行 Reviewer |
 | `report_directory` | `.codex/reviews` | 仓库内报告目录；绝对路径或越界路径会被拒绝 |
-| `review_timeout` | `600` 秒 | 单次 `codex review` 超时 |
+| `review_timeout` | `600` 秒 | 单次模型调用超时。Stop 外层预算为 660 秒，需为快照和报告预留时间 |
 | `review_model` | `null` | 可选；指定 Reviewer 模型，省略或设为 `null` 时沿用 Codex CLI 默认选择 |
 | `review_reasoning_effort` | `null` | 可选；设置 Reviewer 推理强度，省略或设为 `null` 时沿用 Codex CLI 默认值 |
 | `max_diff_bytes` | `1048576` 字节 | 启动 Reviewer 前允许的最大 Diff |
 
-可将 `review_model` 设为 Codex CLI 支持的模型名；`review_reasoning_effort` 会传给 Codex 的 `model_reasoning_effort` 配置项，具体可选值取决于当前 CLI 与模型。配置的覆盖仅作用于本次 Reviewer 调用，不会改写全局 Codex 设置。显式配置为空字符串或非字符串时，Hook 会提示配置错误、跳过本次 Reviewer 并清理任务状态。
+可将 `review_model` 设为 Codex CLI 支持的模型名，通过 --model 指定。未设置时使用 exec 的默认模型，原生 review_model 全局设置不会自动应用。`review_reasoning_effort` 会传给 Codex 的 `model_reasoning_effort` 配置项，具体可选值取决于当前 CLI 与模型。配置的覆盖仅作用于本次 Reviewer 调用，不会改写全局 Codex 设置。显式配置为空字符串或非字符串时，Hook 会提示配置错误、跳过本次 Reviewer 并清理任务状态。
 
 未配置的高风险关键词和路径使用内置默认值。
 
 ## 跳过规则
 
-分类按以下优先级执行：
+例如，README 增加 5 万行，另有 2 行代码修改，默认只按这 2 行代码判断。若修改涉及权限检查，即使只改 1 行也要审查。
 
-1. 无文件变化时不运行 Reviewer。
-2. Prompt 含 `[review:force]` 时运行 Reviewer。
-3. 高风险路径或内容总是运行 Reviewer，例如权限、认证、支付、数据库、迁移、并发、部署和 CI 配置。
-4. Prompt 表示新功能、重构、架构调整或复杂开发任务时运行 Reviewer。
-5. 纯 UI 文件中的 API 请求、状态、校验、数据转换、权限、事件处理或持久化逻辑会运行 Reviewer。
-6. 仅涉及静态展示、样式、文案或视觉资源的 UI 变更默认跳过。
-7. 其余明确的简单 Bug 修复在最多 3 个文件且最多 80 行变化时默认跳过；其他未知或一般代码变化会运行 Reviewer。
+1. 起止 Tree 相同直接结束。有变化且 Prompt 包含 [review:force] 时保留完整补丁，包括文档。
+2. 普通 Markdown、RST 和 AsciiDoc 单独变更跳过。混合变更先排除这些文档，再计算文件数、变化行数和补丁字节数。报告列出排除项。风险路径、AGENTS.md 和 SKILL.md 等控制文件保留。
+3. 风险路径和关键字、代码删除或重命名、复杂任务、控制流和 UI 业务逻辑都触发审查。纯展示修改、能识别的普通整行注释默认跳过。
+4. 明确的低风险 Bug 修复默认限 3 个文件、80 行。无法判定的代码继续审查。项目可关闭 skip_simple_bugfix 或 skip_pure_ui。
 
-安全路径/内容检查和强制标记优先于跳过规则。可在项目配置中关闭 `skip_simple_bugfix` 或 `skip_pure_ui`。
+文档参与构建或具有执行语义时，将对应路径加入项目 high_risk_paths，或在当轮使用强制标记。项目自定义路径列表会替换默认列表。
 
 ## 报告示例
 
 完整示例见 [examples/code-review-example.md](examples/code-review-example.md)。报告包含任务元信息、BASE/FINAL Tree、文件统计、P0–P3、已检查与未能检查章节、修复建议和有界的 Reviewer 原始输出。报告使用 UTF-8；同一秒的并发报告会使用 `-02` 等后缀，不覆盖已有文件。
+
+[结构化输出](https://learn.chatgpt.com/docs/non-interactive-mode) 约束每条缺陷的摘要、来源与根因、文件、版本、行号、触发条件、影响、证据、修复方案、回归测试和置信度。插件按 Git 补丁核对 FINAL 新增行或 BASE 删除行，并引用实际变更。定位校验只能确认代码存在，业务判断仍需复核。
+
+空输出、无效 JSON、证据字段缺失、定位不符或输出超过 64 KiB 时，整份审查标记为未完成。报告保留有长度限制的原始输出。只读审查不运行项目测试。
 
 空等级会明确显示“未发现”。Reviewer 失败时，报告会标明审查未完成，不会将失败误报为通过。报告写入失败也不会阻止主任务继续。
 
@@ -181,7 +184,7 @@ Copy-Item examples/task-review.json .codex/task-review.json
 - **找不到 Python：**在 PowerShell 运行 `py -3 --version`。如果失败，安装 Python 3 并启用 Python Launcher；Hook 命令使用 `py -3`。
 - **找不到 Git：**运行 `git --version` 并确认 Git for Windows 已加入 `PATH`。
 - **Codex 报告 Hook 未信任：**打开 `/hooks`，检查脚本路径与命令后再信任。
-- **Review 超时：**增大项目配置的 `review_timeout`，并检查 `codex review --help` 是否可用。
+- **Review 超时：**检查项目配置的 `review_timeout`，并检查 `codex exec --help` 是否可用。
 - **路径包含空格或中文：**Hook 命令会给 `${PLUGIN_ROOT}` 路径加引号，报告使用 UTF-8；仍需确认 Git for Windows 和 Python 使用 UTF-8 环境。
 
 ## 本地开发与测试
