@@ -80,6 +80,30 @@ def _text(value: object, field: str) -> str:
     return html.escape(" ".join(value.split()), quote=False)
 
 
+def _markdown_code_span(value: str) -> str:
+    """将不可信路径格式化为单行且不会打断 Markdown 的代码片段。
+
+    Args:
+        value: 需要展示的原始仓库路径和行号。
+
+    Returns:
+        折叠换行并使用安全反引号定界符包裹的单行代码片段。
+    """
+
+    normalized = " ".join(value.split())
+    longest_backtick_run = max(
+        (len(run) for run in re.findall(r"`+", normalized)),
+        default=0,
+    )
+    delimiter = "`" * (longest_backtick_run + 1)
+    padding = (
+        " "
+        if normalized.startswith("`") or normalized.endswith("`")
+        else ""
+    )
+    return f"{delimiter}{padding}{normalized}{padding}{delimiter}"
+
+
 def validate_review(raw: str, diff: DiffResult) -> ReviewResult:
     """校验模型 JSON 与实际补丁，返回分级报告或保留原始证据的失败结果。"""
     try:
@@ -106,7 +130,7 @@ def validate_review(raw: str, diff: DiffResult) -> ReviewResult:
             source = lines.get((path, side, line))
             if source is None:
                 raise ValueError(f"第 {index} 条定位不在本轮增删行内，需人工复核")
-            location = f"{html.escape(path)}:{line}"
+            location = _markdown_code_span(f"{path}:{line}")
             summary = _text(finding["summary"], "summary")
             body = [
                 f"### {summary}",

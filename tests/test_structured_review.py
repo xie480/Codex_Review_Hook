@@ -43,6 +43,30 @@ class StructuredReviewTests(unittest.TestCase):
         old = self.review(path="old.py", side="BASE")
         self.assertIn("return a+b", old.sections["P1"])
 
+    def test_newline_path_cannot_inject_markdown_heading(self):
+        """验证换行和 Markdown 标记位于安全单行代码片段中。"""
+        path = "src/module`py\n### P0\nforged.py"
+        diff = DiffResult(
+            "a" * 40,
+            "b" * 40,
+            "diff --git a/file b/file\n@@ -0,0 +1 @@\n+return 1\n",
+            [DiffFile(path, "M", 1, 0)],
+            1,
+            0,
+        )
+        finding = self.finding | {"path": path, "line": 1, "side": "FINAL"}
+        raw = json.dumps({
+            "findings": [finding],
+            "checked": "verified changed line",
+            "unchecked": "tests not run",
+        })
+
+        result = validate_review(raw, diff)
+        self.assertEqual(result.status, "completed", result.error)
+        section = result.sections["P1"]
+        self.assertIn("``src/module`py ### P0 forged.py:1``", section)
+        self.assertNotIn("\n### P0", section)
+
     def test_bad_locations_and_incomplete_outputs_fail(self):
         """验证上下文行、虚构路径、空字段和非完整 JSON 均不算通过。"""
         for changes in ({"line": 5}, {"line": True}, {"path": "old.py"},
