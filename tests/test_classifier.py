@@ -77,6 +77,10 @@ class ClassifierTests(unittest.TestCase):
                            ("x.vue", "+<script>"), ("x.tsx", "+return value")]:
             diff = make_diff([(path, "M", 1, 0)], [line])
             self.assertTrue(classify_task("修复错误", diff, config).should_review, path)
+        for path, line in [("x.css", "+.a { border: 0; display: block; }"),
+                           ("x.html", '+<div class="author">标题</div>')]:
+            ui = make_diff([(path, "M", 1, 0)], [line])
+            self.assertFalse(classify_task("调整展示", ui, config).should_review)
         comments = make_diff([("x.py", "M", 500, 0)], ["+# 示例"])
         self.assertFalse(classify_task("补注释", comments, config).should_review)
 

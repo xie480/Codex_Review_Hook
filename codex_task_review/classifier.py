@@ -118,10 +118,12 @@ UI_LOGIC_PATTERNS = {
 DOC_SUFFIXES = {".md", ".markdown", ".rst", ".adoc"}
 CONTROL_FILES = {"agents.md", "agents.override.md", "skill.md", "claude.md"}
 CONTROL_DIRS = {".codex", ".agents", ".github", ".claude", ".gitlab"}
+SCRIPT_EXTENSIONS = {".jsx", ".tsx", ".vue", ".html", ".svg"}
+COMMENT_PREFIXES = {".py": "# ", ".js": "// ", ".ts": "// ", ".java": "// "}
 CODE_LOGIC = re.compile(
     r"\b(?:async|await|yield|throw|raise|except|catch|transaction|commit|rollback|"
     r"eval|exec|unlink|delete|subprocess|chmod|grant|revoke)\b|"
-    r"\b(?:if|for|while|switch|def|class|function)\b|=>",
+    r"\b(?:if|for|while|switch|def|class|function)\b(?![=-])|=>",
     re.IGNORECASE,
 )
 
@@ -261,18 +263,17 @@ def classify_task(
 
     changed = _changed_patch_lines(diff.patch)
     ui_paths = _all_files_are_ui(diff)
-    if any(CODE_LOGIC.search(line) for line in changed) and (
-        not ui_paths or any(PurePosixPath(item.path).suffix.lower() in
-                            {".jsx", ".tsx", ".vue", ".html", ".svg"} for item in diff.files)
-    ):
+    has_script = any(
+        PurePosixPath(item.path).suffix.lower() in SCRIPT_EXTENSIONS for item in diff.files
+    )
+    if (not ui_paths or has_script) and any(CODE_LOGIC.search(line) for line in changed):
         return _classification(
             "ui_logic" if ui_paths else "code_logic", True,
             "变更涉及控制流、函数定义或副作用", changed_files, changed_lines,
         )
 
-
     if ui_paths:
-        logic_evidence = _find_ui_logic_evidence(diff)
+        logic_evidence = _find_ui_logic_evidence(changed, has_script)
 
         if logic_evidence:
             return _classification(
@@ -302,8 +303,7 @@ def classify_task(
         )
 
     # 只认明确的整行普通注释，保留编译指令、类型检查豁免等行为变更。
-    comment_prefix = {".py": "# ", ".js": "// ", ".ts": "// ", ".java": "// "}
-    prefixes = {comment_prefix.get(PurePosixPath(item.path).suffix) for item in diff.files}
+    prefixes = {COMMENT_PREFIXES.get(PurePosixPath(item.path).suffix) for item in diff.files}
     if len(prefixes) == 1 and None not in prefixes and changed:
         prefix = prefixes.pop()
         if all(line.lstrip().startswith(prefix) and not re.search(
@@ -565,6 +565,9 @@ def _contains_risk_keyword(
 
         return pattern.search(text) is not None
 
+    # border、display:block 和 author 是静态展示中的常见误报。
+    if keyword in {"order", "lock", "auth"}:
+        text = re.sub(r"\b(?:border|block|author)\b", "", text)
     return keyword in text
 
 
@@ -640,28 +643,25 @@ def _all_files_are_ui(
 
 
 def _find_ui_logic_evidence(
-    diff: DiffResult,
+    changed: list[str],
+    has_script: bool,
 ) -> list[str]:
     """检查 UI Diff 的增删代码行是否包含业务逻辑信号。
 
     Args:
-        diff: 当前任务的完整 Diff。
+        changed: 当前变更行。
+        has_script: 是否存在可能含脚本的展示文件。
 
     Returns:
         命中的逻辑类别列表；没有逻辑证据时为空。
     """
 
-    changed_text = "\n".join(
-        _changed_patch_lines(diff.patch),
-    )
+    changed_text = "\n".join(changed)
     evidence = [
         category
         for category, pattern in UI_LOGIC_PATTERNS.items()
         if pattern.search(changed_text)
-        and (category != "script" or any(
-            PurePosixPath(item.path).suffix.lower() in {".jsx", ".tsx", ".vue", ".html", ".svg"}
-            for item in diff.files
-        ))
+        and (category != "script" or has_script)
     ]
 
     return evidence
