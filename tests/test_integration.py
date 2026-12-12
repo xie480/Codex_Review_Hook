@@ -15,7 +15,7 @@ from tests.temp_utils import temporary_workspace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 HOOK_ENTRY = PROJECT_ROOT / "hooks" / "task_review.py"
-FAKE_REVIEWER_OUTPUT = "No findings"
+FAKE_REVIEWER_OUTPUT = '{"findings":[],"checked":"No findings","unchecked":"tests"}'
 
 
 class HookIntegrationTests(unittest.TestCase):
@@ -34,6 +34,32 @@ class HookIntegrationTests(unittest.TestCase):
             self.assertEqual(len(list((data / "tasks").glob("*.json"))), 1)
             result = self._invoke_hook("Stop", repo, data, fake, "s", "b", "")
             self.assertIn("no_changes", result["systemMessage"])
+
+    def test_large_docs_do_not_exhaust_code_budget(self):
+        """验证超过默认补丁预算的文档独立跳过，混合代码仍能生成报告。"""
+        with temporary_workspace() as workspace, temporary_git_repository() as repo:
+            data = workspace / "data"
+            fake = self._install_fake_codex(workspace)
+            path = repo / "README.md"
+            for turn in ("doc", "mixed"):
+                args = (repo, data, fake, "session", turn, "更新说明")
+                self._invoke_hook("UserPromptSubmit", *args)
+                with path.open("a", encoding="utf-8") as output:
+                    output.write("auth migration example\n" * 50000)
+                if turn == "mixed":
+                    (repo / "api.py").write_text("def read():\n    return 1\n", encoding="utf-8")
+                result = self._invoke_hook("Stop", *args)
+                if turn == "doc":
+                    self.assertIn("documentation", result["systemMessage"])
+                    self.assertNotIn("decision", result)
+                    self.assertFalse((repo / ".codex" / "reviews").exists())
+                else:
+                    self.assertIn("review_completed", result["systemMessage"])
+                    report = next((repo / ".codex" / "reviews").glob("*.md"))
+                    body = report.read_text(encoding="utf-8")
+                    self.assertIn("README.md", body)
+                    self.assertIn("api.py", body)
+                    self.assertIn("总变化行：2", body)
 
     def test_each_turn_report_contains_only_changes_since_its_snapshot(
         self,

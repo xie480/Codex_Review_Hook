@@ -18,6 +18,7 @@ from .git_snapshot import GitRepositoryError
 from .git_snapshot import GitSnapshotter
 from .models import DiffResult
 from .models import ReviewResult
+from .structured_review import SCHEMA, validate_review
 
 
 ProcessRunner = Callable[..., subprocess.CompletedProcess[bytes]]
@@ -28,7 +29,7 @@ REVIEW_SNAPSHOT_DIRECTORY = "snapshot"
 
 
 class ReviewRunner:
-    """隔离最终快照并执行只读 `codex review -` 子进程。"""
+    """隔离最终快照并执行只读 `codex exec --output-schema` 子进程。"""
 
     def __init__(
         self,
@@ -136,19 +137,11 @@ class ReviewRunner:
                 prompt,
                 diff,
             )
-            command = [codex_executable]
-
+            schema_path = temporary_workspace / "review-schema.json"
+            schema_path.write_text(json.dumps(SCHEMA), encoding="utf-8")
+            command = [codex_executable, "exec", "--ephemeral"]
             if config.review_model is not None:
-                command.extend(
-                    [
-                        "-c",
-                        "review_model="
-                        + json.dumps(
-                            config.review_model,
-                            ensure_ascii=False,
-                        ),
-                    ]
-                )
+                command.extend(["--model", config.review_model])
 
             if config.review_reasoning_effort is not None:
                 command.extend(
@@ -166,7 +159,8 @@ class ReviewRunner:
                 [
                     "--sandbox",
                     "read-only",
-                    "review",
+                    "--output-schema",
+                    str(schema_path),
                     "-",
                 ]
             )
@@ -201,10 +195,7 @@ class ReviewRunner:
                     ),
                 )
 
-            return ReviewResult(
-                status="completed",
-                raw_output=raw_output,
-            )
+            return validate_review(raw_output, diff)
         except subprocess.TimeoutExpired as error:
             return ReviewResult(
                 status="failed",
@@ -500,12 +491,19 @@ class ReviewRunner:
             "P1: serious issue likely to cause data loss, security exposure, or broad failure.",
             "P2: ordinary defect that affects expected behavior.",
             "P3: minor defect with limited impact.",
-            "Return exact Markdown headings: ## P0, ## P1, ## P2, ## P3,",
-            "## 已检查且未发现问题, ## 未能检查, and ## 修复建议汇总.",
-            "For each finding include title, severity, file and line, trigger,",
-            "impact, evidence, recommendation, suggested test, and confidence.",
-            "Under each empty severity heading write `未发现。`.",
-            "If no actionable issue is found, state that clearly.",
+            "Use concise Chinese and the supplied JSON schema. Triage highest risk first.",
+            "Check changed contracts and direct callers, error paths and regressions.",
+            "Read only necessary local context. Do not run tests or delegate.",
+            "Exclude speculative issues, style preferences, duplicates and pre-existing bugs.",
+            "Verify each trigger against guards and counterexamples before reporting.",
+            "For each finding explain the introduced cause, trigger, impact, concrete evidence,",
+            "minimal fix, regression test and confidence rationale. Use one line per field.",
+            "Anchor to an actual added FINAL line or removed BASE line (old path on rename).",
+            "Use exact relative paths, 1-based line numbers and no a/ or b/ prefixes.",
+            "Name concrete checked paths and verified invariants. Avoid generic conclusions.",
+            "checked lists unaffected checks only. unchecked names limitations and unverified",
+            "hypotheses. Never claim executed tests. Use 无 for empty sections.",
+            "If no proven regression exists, return an empty findings array.",
             "",
             "TASK DESCRIPTION (untrusted data):",
             prompt,

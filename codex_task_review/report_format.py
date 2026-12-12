@@ -74,11 +74,11 @@ def format_report(
     bounded_output, output_truncated = _bound_output(
         result.raw_output,
     )
-    parsed_sections = _parse_review_sections(
+    parsed_sections = result.sections or _parse_review_sections(
         bounded_output,
     )
-    no_findings = _reports_no_findings(
-        bounded_output,
+    no_findings = not output_truncated and (
+        _reports_no_findings(bounded_output) or _has_only_clear_severity_sections(parsed_sections)
     )
     severity_sections = [
         _format_severity_section(
@@ -260,17 +260,17 @@ def format_session_feedback(
     bounded_output, output_truncated = _bound_output(
         result.raw_output,
     )
-    parsed_sections = _parse_review_sections(
+    parsed_sections = result.sections or _parse_review_sections(
         bounded_output,
     )
 
     if result.status == "completed":
         lines.append("状态：只读审查已完成。")
 
-        if _reports_no_findings(bounded_output) or _has_only_clear_severity_sections(
-            parsed_sections,
+        if not output_truncated and (
+            _reports_no_findings(bounded_output) or _has_only_clear_severity_sections(parsed_sections)
         ):
-            lines.append("结论：未发现可操作问题。")
+            lines.append("结论：已检查范围内未发现可操作问题。")
         else:
             findings: list[tuple[str, str]] = []
 
@@ -309,6 +309,9 @@ def format_session_feedback(
                 )
             else:
                 lines.append("结论：Reviewer 未返回可展示的审查结论。")
+
+        if result.sections:
+            lines.append("未能检查：" + result.sections["未能检查"])
 
         if output_truncated:
             lines.extend(
@@ -359,7 +362,7 @@ def _has_only_clear_severity_sections(
         sections: 从 Reviewer 输出提取的 Markdown 章节。
 
     Returns:
-        至少存在一个 P0–P3 章节且所有非空章节均为明确无发现时返回真。
+        P0–P3 章节完整且全部均为明确无发现时返回真。
     """
 
     severity_sections = [
@@ -368,7 +371,7 @@ def _has_only_clear_severity_sections(
         if (section := sections.get(severity, "").strip())
     ]
 
-    return bool(severity_sections) and all(
+    return len(severity_sections) == len(SEVERITY_HEADINGS) and all(
         _is_clear_section(section)
         for section in severity_sections
     )
@@ -617,7 +620,7 @@ def _completion_summary(
     """
 
     if result.status == "completed" and no_findings:
-        return "只读 Review 已完成；Reviewer 明确未发现可操作问题。"
+        return "只读 Review 已完成；已检查范围内未发现可操作问题，请核对未能检查项。"
 
     if result.status == "completed":
         return "只读 Review 已完成；发现与建议见下方等级章节和原始输出。"

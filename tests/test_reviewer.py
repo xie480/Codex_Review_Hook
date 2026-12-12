@@ -15,6 +15,9 @@ from tests.git_helpers import temporary_git_repository
 from tests.temp_utils import temporary_workspace
 
 
+CLEAR_JSON = '{"findings":[],"checked":"No findings","unchecked":"tests"}'
+
+
 def prepare_review_data(
     repo_root: Path,
 ) -> tuple[Path, str, DiffResult]:
@@ -142,7 +145,7 @@ class ReviewerTests(unittest.TestCase):
                     return subprocess.CompletedProcess(
                         command,
                         0,
-                        b"No findings",
+                        CLEAR_JSON.encode(),
                         b"",
                     )
 
@@ -213,7 +216,7 @@ class ReviewerTests(unittest.TestCase):
         )
         self.assertEqual(
             result.raw_output,
-            "No findings",
+            CLEAR_JSON,
         )
         self.assertEqual(
             len(calls),
@@ -222,11 +225,8 @@ class ReviewerTests(unittest.TestCase):
         invocation = calls[0]
         command = invocation["command"]
         self.assertEqual(
-            command[-2:],
-            [
-                "review",
-                "-",
-            ],
+            command[-3::2],
+            ["--output-schema", "-"],
         )
         sandbox_position = command.index(
             "--sandbox",
@@ -236,10 +236,12 @@ class ReviewerTests(unittest.TestCase):
             "read-only",
         )
         self.assertEqual(
-            command[1:5],
+            command[1:7],
             [
-                "-c",
-                'review_model="gpt-5-codex"',
+                "exec",
+                "--ephemeral",
+                "--model",
+                "gpt-5-codex",
                 "-c",
                 'model_reasoning_effort="high"',
             ],
@@ -318,7 +320,7 @@ class ReviewerTests(unittest.TestCase):
                     return subprocess.CompletedProcess(
                         command,
                         0,
-                        b"No findings",
+                        CLEAR_JSON.encode(),
                         b"",
                     )
 
@@ -686,7 +688,7 @@ class ReviewerTests(unittest.TestCase):
                 return subprocess.CompletedProcess(
                     command,
                     0,
-                    b"No findings",
+                    CLEAR_JSON.encode(),
                     b"",
                 )
 

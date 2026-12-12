@@ -115,3 +115,4 @@ class ReviewResult:
     raw_output: str
     error: str | None = None
     workspace: Path | None = None
+    sections: dict[str, str] | None = None
