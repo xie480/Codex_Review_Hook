@@ -6,8 +6,8 @@
     "name": "Yilena",
     "url": "https://github.com/xie480"
   },
-  "homepage": "https://github.com/xie480/codex_task_hook",
-  "repository": "https://github.com/xie480/codex_task_hook",
+  "homepage": "https://github.com/xie480/Codex_Review_Hook",
+  "repository": "https://github.com/xie480/Codex_Review_Hook",
   "license": "MIT",
   "keywords": [
     "codex",
@@ -26,7 +26,7 @@
       "Read-only code review",
       "Git change analysis"
     ],
-    "websiteURL": "https://github.com/xie480/codex_task_hook",
+    "websiteURL": "https://github.com/xie480/Codex_Review_Hook",
     "defaultPrompt": [
       "Review the code changes from my current task."
     ],

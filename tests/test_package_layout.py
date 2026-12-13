@@ -69,11 +69,11 @@ class PackageLayoutTests(unittest.TestCase):
         )
         self.assertEqual(
             manifest["homepage"],
-            "https://github.com/xie480/codex_task_hook",
+            "https://github.com/xie480/Codex_Review_Hook",
         )
         self.assertEqual(
             manifest["repository"],
-            "https://github.com/xie480/codex_task_hook",
+            "https://github.com/xie480/Codex_Review_Hook",
         )
 
         interface = manifest["interface"]
@@ -96,7 +96,7 @@ class PackageLayoutTests(unittest.TestCase):
         )
         self.assertEqual(
             interface["websiteURL"],
-            "https://github.com/xie480/codex_task_hook",
+            "https://github.com/xie480/Codex_Review_Hook",
         )
         self.assertFalse(
             (PROJECT_ROOT / "plugin.json").exists(),
@@ -182,7 +182,7 @@ class PackageLayoutTests(unittest.TestCase):
         )
         self.assertEqual(
             source["url"],
-            "https://github.com/xie480/codex_task_hook.git",
+            "https://github.com/xie480/Codex_Review_Hook.git",
         )
         self.assertEqual(
             source["ref"],
@@ -243,12 +243,12 @@ class PackageLayoutTests(unittest.TestCase):
                 )
 
         for command in (
-            "codex plugin marketplace add https://github.com/xie480/codex_task_hook --ref main",
+            "codex plugin marketplace add https://github.com/xie480/Codex_Review_Hook --ref main",
             "codex plugin add codex-task-review@codex-task-review-marketplace",
             "codex plugin marketplace upgrade codex-task-review-marketplace",
             "codex plugin remove codex-task-review@codex-task-review-marketplace",
             "codex plugin marketplace remove codex-task-review-marketplace",
-            "git remote set-url origin https://github.com/xie480/codex_task_hook.git",
+            "git remote set-url origin https://github.com/xie480/Codex_Review_Hook.git",
             "git push -u origin main",
         ):
             with self.subTest(command=command):

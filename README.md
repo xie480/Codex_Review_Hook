@@ -68,12 +68,12 @@ Reviewer 在只读临时工作区运行；原始任务快照、Git Index 和报�
 从 GitHub 添加 Marketplace 并安装插件：
 
 ```powershell
-codex plugin marketplace add https://github.com/xie480/codex_task_hook --ref main
+codex plugin marketplace add https://github.com/xie480/Codex_Review_Hook --ref main
 codex plugin add codex-task-review@codex-task-review-marketplace
 codex plugin list
 ```
 
-仓库内 Marketplace 清单已指向本项目根目录插件源：`https://github.com/xie480/codex_task_hook.git`。
+仓库内 Marketplace 清单已指向本项目根目录插件源：`https://github.com/xie480/Codex_Review_Hook.git`。
 
 CLI 安装只注册并安装插件，不会绕过 Hook 信任流程。回到 Codex 后打开 `/hooks`，检查 `UserPromptSubmit`、`Stop` 和 `Interrupt` 的命令与插件路径，再信任这组 Hook。
 
@@ -201,10 +201,10 @@ py -3 -m compileall -q codex_task_review hooks tests
 
 本项目已发布在公开 GitHub 仓库中，可供 Codex CLI Marketplace 安装。由于插件包含生命周期 Hooks，它不符合 OpenAI 公共插件目录的提交资格。
 
-本项目仓库地址为 [xie480/codex_task_hook](https://github.com/xie480/codex_task_hook)。如果本地已有克隆仓库，可用以下命令设置远程地址并推送后续提交：
+本项目仓库地址为 [xie480/Codex_Review_Hook](https://github.com/xie480/Codex_Review_Hook)。如果本地已有克隆仓库，可用以下命令设置远程地址并推送后续提交：
 
 ```powershell
-git remote set-url origin https://github.com/xie480/codex_task_hook.git
+git remote set-url origin https://github.com/xie480/Codex_Review_Hook.git
 git push -u origin main
 ```
 

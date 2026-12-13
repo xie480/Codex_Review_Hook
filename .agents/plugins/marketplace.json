@@ -8,7 +8,7 @@
       "name": "codex-task-review",
       "source": {
         "source": "url",
-        "url": "https://github.com/xie480/codex_task_hook.git",
+        "url": "https://github.com/xie480/Codex_Review_Hook.git",
         "ref": "main"
       },
       "policy": {
