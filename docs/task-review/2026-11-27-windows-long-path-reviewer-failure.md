@@ -1,31 +1,45 @@
 # Windows 长路径导致 Reviewer 快照导出失败
 
-## 背景与根因
+## 背景与现象
 
-Codex Task Review 在 Windows 上导出 FINAL Tree 时，连续两次失败于同一文件：
+Codex Task Review 在合并任务后成功分类并生成任务 Diff，但报告状态为 `failed`，提示无法安全运行 Reviewer，导出 FINAL Tree 时找不到深层文件 `aiep/aiep_k12/server/agents/new/skills/releases/2ca20bb34dcf7a68bfcf4b261f3b9f5d7c9bbd34473065ed96f863b2591b7f53/package/examples/arcade-cabinet/arcade-cabinet.css`。Reviewer 没有返回审查文本，因此不能把这次运行视为通过。
 
-`aiep/aiep_k12/server/agents/new/skills/releases/2ca20bb34dcf7a68bfcf4b261f3b9f5d7c9bbd34473065ed96f863b2591b7f53/package/examples/arcade-cabinet/arcade-cabinet.css`
+## 排查证据
 
-两次使用的临时目录和 Tree ID 不同，但该文件都存在于 FINAL Tree，第一次任务的 Diff 中也没有修改它。报错绝对路径为 261 个字符；调查时系统 `LongPathsEnabled` 为 `0`。Reviewer 在运行 `codex review` 前导出整个仓库，因此这次失败发生在本地临时快照准备阶段，审查并未开始。
+- 两次失败使用了不同的临时目录和 Tree ID，但均在同一归档文件路径失败。第二次截图中的目标 Tree `cdbe2164a2c391f45f57757ec5ec0d11aa6930c4` 可在目标仓库中解析，且包含该 CSS 文件。
+- 第一次失败的 FINAL Tree `dc9c68cc5d6f817766777337912fbdda108ec6dd` 同样包含该文件；对 BASE 与 FINAL Tree 的该路径执行 Diff 检查结果为空，说明它不是本次八个变更文件之一。
+- 两次错误中从 `C:\Users\Xie\AppData\Local\Temp` 开始的完整目标路径均为 261 个字符。
+- 排查时读取到 Windows `LongPathsEnabled=0`。
+- `ReviewRunner.run()` 在启动 Codex CLI 前先调用 `GitSnapshotter.export_tree()` 导出整个 FINAL Tree。导出器为归档成员创建父目录后，使用 `Path.write_bytes()` 写文件；这里收到 Windows `FileNotFoundError` 并被包装成 Reviewer 失败。
 
-Windows 传统 `MAX_PATH` 为 260 个字符（包括终止符）。Windows 长路径需要操作系统设置及应用支持；详见 [Microsoft 路径长度说明](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=powershell) 和 [Python Windows 长路径说明](https://docs.python.org/3.13/using/windows.html#removing-the-max-path-limitation)。
+## 根因判断
 
-## 核心修改
+已确认 Git Tree 和归档中的目标文件存在。最符合现有证据的根因是 Windows 传统 `MAX_PATH` 限制：绝对路径达到 261 个字符，而当前系统没有启用长路径支持，导致导出器在写入该文件时失败。不同 Tree 和不同临时目录都在同一文件处失败，进一步降低了瞬时清理或 Git 对象缺失的可能性。
 
-- Reviewer 临时工作区从 `codex-task-review-{32位UUID}` 缩短为 `ctr-{64位随机串}`，使用标准库 `secrets.token_hex(8)`。
-- 隔离快照目录从 `final-snapshot` 改为 `snapshot`。
-- 保留唯一目录的原子创建和冲突重试。对本次失败路径，导出目标由 261 个字符降到约 225 个字符。
-- Tree 导出遇到 Windows 文件系统错误时，检查异常路径长度并按 UTF-16 单元计算；超过传统上限时报告路径长度、失败路径和可操作的处理建议。
+本问题发生在隔离 Reviewer 工作区构建阶段，尚未执行 `codex review`。合并任务自身的代码审查结果仍然未知。
 
-## 验证
+## 修改位置
 
-- 新增深层文件集成回归用例。修复前，它在当前 Windows 环境中复现了原始 `FileNotFoundError`；修复后，深层文件已成功导出，模拟 Reviewer 收到该文件并完成。
-- 新增长路径错误诊断用例，验证报告包含 `MAX_PATH`、实际路径和路径长度。
-- 受影响模块：16 项通过。
-- 完整测试套件：61 项通过。
-- `py -3 -m compileall -q codex_task_review hooks tests`：通过。
-- Reviewer 由测试 Fake 模拟；未调用真实 Codex CLI 或真实模型。
+本次只做诊断，没有修改代码。相关实现位于 `codex_task_review/git_snapshot.py` 的 `export_tree()`（创建归档成员路径并写入文件）和 `codex_task_review/reviewer.py` 的 `ReviewRunner.run()`（先导出 FINAL Tree，再启动 Reviewer）。
 
-## 风险与后续
+## 建议方案
 
-缩短临时目录解决本次已测路径，但相对路径更深的仓库仍可能超过传统上限。此时 Hook 会给出明确诊断；若要覆盖这类极端路径，需要额外设计并验证 Windows 扩展路径在路径校验、符号链接、Git 子进程及清理流程中的完整支持。本次未修改系统注册表，也不要求用户为常规运行启用全局长路径设置。
+先用更短的临时路径解决本次失败，不要求用户修改系统策略：
+
+1. 将 Reviewer 工作区名从 `codex-task-review-{uuid4.hex}` 改为 `ctr-{64位随机十六进制串}`，例如使用标准库 `secrets.token_hex(8)`。
+2. 将内部快照目录名从 `final-snapshot` 改为 `snapshot`。这只是临时目录名，不改变 Reviewer 接口或报告格式。
+3. 保留当前“尝试创建目录，遇到已存在则重试”的逻辑。目录 `mkdir` 是原子占用检查，能安全处理极低概率的随机名碰撞；不要改用时间戳或 PID 单独命名。
+4. 在导出器捕获 Windows `OSError` 时，如果失败路径接近或超过传统 `MAX_PATH`，错误信息指出实际路径长度，并说明可缩短临时目录或启用 Windows 长路径支持。这样更深的路径失败时也不会再只报 `No such file or directory`。
+
+按本次路径测算，工作区分量由 50 个字符降为 20 个，快照目录由 14 个字符降为 8 个；完整路径预计从 261 降到约 225 个字符，在不启用系统长路径的情况下留出约 34 个字符余量。
+
+若将来遇到仓库相对路径本身非常深、缩短临时前缀后仍超过限制，再评估完整的 Windows 扩展路径支持。该路径需要处理绝对路径前缀及其对路径规范化的影响，并覆盖 `pathlib`、符号链接校验、目录创建、子进程工作目录和临时清理；不建议只在某一次 `write_bytes()` 调用前拼接 `\\?\`。
+
+## 验证计划
+
+- 回归用例使用包含上述深层相对路径的 Git Tree，并在 Windows 默认未启用长路径的环境中确认 Tree 导出成功。
+- Reviewer 集成用例确认导出后能初始化临时仓库并启动模拟 Reviewer。
+- 注入路径过长的 `OSError`，确认报告中的错误包含路径长度和可操作的 Windows 处理建议。
+- 验证并发创建临时工作区时，目录名碰撞会重试，临时目录仍在结束后清理。
+
+当前仅完成方案细化；Hook 代码未修改，以上验证尚未执行。
