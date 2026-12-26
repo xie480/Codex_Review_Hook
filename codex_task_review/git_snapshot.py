@@ -308,7 +308,7 @@ class GitSnapshotter:
                 "diff",
                 "--numstat",
                 "-z",
-                "--no-renames",
+                "-M",
                 base_tree,
                 final_tree,
             ]
@@ -634,7 +634,7 @@ class GitSnapshotter:
         cls,
         output: bytes,
     ) -> dict[str, tuple[int, int]]:
-        """解析 `--no-renames` 行数统计，兼容制表符路径名。
+        """解析 `-M --numstat -z` 行数统计，兼容制表符路径名。
 
         Args:
             output: `git diff --numstat -z --no-renames` 原始输出。
@@ -645,7 +645,8 @@ class GitSnapshotter:
 
         stats: dict[str, tuple[int, int]] = {}
 
-        for record in output.split(b"\0"):
+        records = iter(output.split(b"\0"))
+        for record in records:
             if not record:
                 continue
 
@@ -659,7 +660,14 @@ class GitSnapshotter:
 
             additions = cls._parse_line_count(fields[0])
             deletions = cls._parse_line_count(fields[1])
-            path = cls._decode_git_path(fields[2])
+            # -z 模式下重命名记录的第三列为空，随后依次给出旧路径和新路径。
+            path_bytes = fields[2]
+            if not path_bytes:
+                old_path = next(records, None)
+                path_bytes = next(records, None)
+                if not old_path or not path_bytes:
+                    raise GitRepositoryError("Git 重命名行数统计不完整")
+            path = cls._decode_git_path(path_bytes)
             previous = stats.get(
                 path,
                 (
@@ -697,7 +705,7 @@ class GitSnapshotter:
         statuses: list[tuple[str, str, str | None]],
         stats: dict[str, tuple[int, int]],
     ) -> list[DiffFile]:
-        """将文件状态和 no-renames 行数统计合并。
+        """将文件状态和按目标路径记录的行数统计合并。
 
         Args:
             statuses: 含重命名前后路径的状态记录。
@@ -710,28 +718,7 @@ class GitSnapshotter:
         merged: list[DiffFile] = []
 
         for status, path, old_path in statuses:
-            new_stats = stats.get(
-                path,
-                (
-                    0,
-                    0,
-                ),
-            )
-            old_stats = stats.get(
-                old_path or "",
-                (
-                    0,
-                    0,
-                ),
-            )
-
-            if old_path is not None:
-                additions = new_stats[0]
-                deletions = old_stats[1]
-            else:
-                additions = new_stats[0]
-                deletions = new_stats[1]
-
+            additions, deletions = stats.get(path, (0, 0))
             merged.append(
                 DiffFile(
                     path=path,

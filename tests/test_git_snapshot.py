@@ -200,6 +200,29 @@ class GitSnapshotTests(unittest.TestCase):
             "new-name.txt",
         )
 
+        self.assertEqual(diff.changed_lines, 0)
+        self.assertEqual((rename.additions, rename.deletions), (0, 0))
+
+    def test_rename_counts_only_edited_lines(self):
+        """验证移动后追加一行时，统计只包含新增行，且后续文件独立计数。"""
+        from codex_task_review.git_snapshot import GitRepository, GitSnapshotter
+
+        with temporary_git_repository() as repo_root:
+            snapshotter = GitSnapshotter(GitRepository.find(repo_root))
+            old = repo_root / "old.txt"
+            old.write_text("unchanged content\n", encoding="utf-8")
+            base = snapshotter.capture()
+            new = old.rename(repo_root / "new name.txt")
+            new.write_text("unchanged content\nextra\n", encoding="utf-8")
+            (repo_root / "z.txt").write_text("other\n", encoding="utf-8")
+            diff = snapshotter.diff(base.tree_id, snapshotter.capture().tree_id)
+
+        self.assertEqual((diff.additions, diff.deletions), (2, 0))
+        self.assertEqual(
+            [(item.path, item.old_path, item.additions, item.deletions) for item in diff.files],
+            [("new name.txt", "old.txt", 1, 0), ("z.txt", None, 1, 0)],
+        )
+
     def test_snapshot_does_not_change_real_index(
         self,
     ):
