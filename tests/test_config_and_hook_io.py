@@ -111,6 +111,19 @@ class ConfigAndHookIoTests(unittest.TestCase):
                     with self.assertRaises(InvalidReviewConfigError):
                         ReviewConfig.from_repo(repo_root)
 
+    def test_config_encoding(self):
+        """验证带 BOM 的 UTF-8 配置生效，非法字节通过配置错误路径报告。"""
+        from codex_task_review.config import InvalidReviewConfigError, ReviewConfig
+
+        with temporary_workspace() as repo_root:
+            path = repo_root / ".codex" / "task-review.json"
+            path.parent.mkdir()
+            path.write_text('{"skip_pure_ui": false}', encoding="utf-8-sig")
+            self.assertFalse(ReviewConfig.from_repo(repo_root).skip_pure_ui)
+            path.write_bytes(b"\xff")
+            with self.assertRaises(InvalidReviewConfigError):
+                ReviewConfig.from_repo(repo_root)
+
     def test_invalid_config_keeps_safe_defaults(
         self,
     ):

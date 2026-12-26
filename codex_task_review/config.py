@@ -70,7 +70,7 @@ DEFAULT_HIGH_RISK_PATHS = [
 
 
 class InvalidReviewConfigError(ValueError):
-    """表示 Reviewer 的显式模型或推理强度配置无效。"""
+    """表示配置文件编码或 Reviewer 的显式配置无效。"""
 
 
 @dataclass
@@ -124,7 +124,9 @@ class ReviewConfig:
         config_path = repo_root / ".codex" / "task-review.json"
 
         try:
-            raw_config = json.loads(config_path.read_text(encoding="utf-8"))
+            raw_config = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        except UnicodeDecodeError as error:
+            raise InvalidReviewConfigError("task-review.json 必须使用 UTF-8 编码") from error
         except (
             OSError,
             json.JSONDecodeError,

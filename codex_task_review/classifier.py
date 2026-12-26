@@ -212,7 +212,9 @@ def classify_task(
             changed_files, changed_lines,
         )
 
+    changed = _changed_patch_lines(diff.patch)
     risk_evidence = _find_high_risk_evidence(
+        changed,
         prompt,
         diff,
         config,
@@ -261,7 +263,6 @@ def classify_task(
             changed_lines,
         )
 
-    changed = _changed_patch_lines(diff.patch)
     ui_paths = _all_files_are_ui(diff)
     has_script = any(
         PurePosixPath(item.path).suffix.lower() in SCRIPT_EXTENSIONS for item in diff.files
@@ -472,6 +473,7 @@ def _is_bugfix_prompt(
 
 
 def _find_high_risk_evidence(
+    changed: list[str],
     prompt: str,
     diff: DiffResult,
     config: ReviewConfig,
@@ -479,6 +481,7 @@ def _find_high_risk_evidence(
     """从 Prompt、Diff 文本和路径中收集高风险证据。
 
     Args:
+        changed: 本次补丁的增删行正文。
         prompt: 当前任务 Prompt。
         diff: 当前任务的完整 Diff 结构。
         config: 含高风险路径和关键字配置的对象。
@@ -488,9 +491,7 @@ def _find_high_risk_evidence(
     """
 
     prompt_text = prompt.casefold()
-    changed_text = "\n".join(
-        _changed_patch_lines(diff.patch),
-    ).casefold()
+    changed_text = "\n".join(changed).casefold()
     all_text = f"{prompt_text}\n{changed_text}"
     evidence: list[str] = []
     normalized_paths = [
@@ -585,24 +586,17 @@ def _changed_patch_lines(
 
     changed_lines: list[str] = []
 
-    for line in patch.splitlines():
-        if line.startswith(
-            (
-                "+++",
-                "---",
-            )
-        ):
+    # 只在文件头跳过路径标记。补丁块中的 +++ 和 --- 可能是自增、自减代码。
+    in_hunk = False
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            in_hunk = False
+        elif line.startswith("@@ "):
+            in_hunk = True
+        elif not in_hunk and line.startswith(("+++ ", "--- ")):
             continue
-
-        if line.startswith(
-            (
-                "+",
-                "-",
-            )
-        ):
-            changed_lines.append(
-                line[1:]
-            )
+        elif line.startswith(("+", "-")):
+            changed_lines.append(line[1:])
 
     return changed_lines
 

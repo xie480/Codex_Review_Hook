@@ -55,6 +55,20 @@ def make_diff(
 class ClassifierTests(unittest.TestCase):
     """验证 Review/skip 决策基于 Prompt 和本轮 Diff 证据。"""
 
+    def test_increment_and_decrement_keep_risk_evidence(self):
+        """验证补丁内的前置自增和自减仍参与风险判断，文件头不参与。"""
+        from codex_task_review.classifier import classify_task
+
+        for line in ("+++paymentCount;", "---paymentCount;"):
+            with self.subTest(line=line):
+                diff = make_diff(
+                    [("counter.js", "M", 1, 1)],
+                    ["diff --git a/counter.js b/counter.js", "--- a/counter.js",
+                     "+++ b/counter.js", "@@ -1 +1 @@", line],
+                )
+                result = classify_task("修复问题", diff, ReviewConfig.defaults())
+                self.assertEqual(result.kind, "high_risk")
+
     def test_scope_and_risk(self):
         """验证长文档、混合补丁、控制文件和小型逻辑变化。"""
         from codex_task_review.classifier import classify_task, review_scope
