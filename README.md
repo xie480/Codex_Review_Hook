@@ -1,5 +1,7 @@
 # Codex Task Review
 
+简体中文 | [English](README.en.md)
+
 **按任务边界生成 Git 快照，并对需要关注的变更运行只读 Codex Review。**
 
 Codex Task Review 是一个独立的 Codex 插件。它在任务开始时保存仓库快照，在任务结束时只比较本轮变更；符合规则的任务会交由 `codex exec --output-schema` 检查，并把结果写入仓库内的 Markdown 报告。
