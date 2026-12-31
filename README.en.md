@@ -1,6 +1,6 @@
-# Codex Task Review
+<h1 align="center">Codex Task Review</h1>
 
-[Simplified Chinese](README.md) | English
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 **Generate Git snapshots at task boundaries and run read-only Codex Review on changes that need attention.**
 

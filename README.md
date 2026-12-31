@@ -1,6 +1,6 @@
-# Codex Task Review
+<h1 align="center">Codex Task Review</h1>
 
-简体中文 | [English](README.en.md)
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 **按任务边界生成 Git 快照，并对需要关注的变更运行只读 Codex Review。**
 
